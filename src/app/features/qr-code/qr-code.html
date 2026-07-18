@@ -1,0 +1,21 @@
+<section class="page-content">
+  <div class="qr-layout">
+    <section class="card">
+      <div class="card-heading"><div><h2>Your center QR code</h2><p>{{ shopName }} · {{ centerId }}</p></div><span class="badge" [ngClass]="qrActive ? 'completed' : 'deleted'">{{ qrActive ? 'Active' : 'Paused' }}</span></div>
+      <img *ngIf="qrCodeImage" class="qr-image" [src]="qrCodeImage" [alt]="'QR code for ' + shopName">
+      <div class="empty-state" *ngIf="!qrCodeImage"><i class="fa-solid fa-qrcode"></i><h3>Preparing your QR code</h3><p>Your unique upload link is being encoded.</p></div>
+      <div class="inline-actions" style="justify-content:center; margin-top: .8rem"><button type="button" class="button secondary" (click)="downloadQRCode()" [disabled]="!qrCodeImage"><i class="fa-solid fa-download"></i>Download</button><button type="button" class="button secondary" (click)="regenerateForMobile()" [disabled]="qrRegenerating"><i class="fa-solid fa-shield-halved"></i>{{ qrRegenerating ? 'Checking...' : 'Check permanent QR' }}</button><button type="button" class="button secondary" (click)="shareQRCode()"><i class="fa-solid fa-share-nodes"></i>Share</button></div>
+    </section>
+
+    <section class="card">
+      <div class="card-heading"><div><h2>Customer upload link</h2><p>This URL is unique to this print center and opens the public upload form.</p></div></div>
+      <div class="url-box"><code>{{ qrCodeLink }}</code><button type="button" class="button primary small icon" (click)="copyLink()" aria-label="Copy upload link"><i class="fa-regular fa-copy"></i></button></div>
+      <div class="toggle-row"><span><strong>Accept QR uploads</strong><br><small class="muted">Pause the public upload form without changing your QR.</small></span><label class="switch"><input type="checkbox" [ngModel]="qrActive" (ngModelChange)="toggleQrStatus()"><span></span></label></div>
+      <div class="toggle-row"><span><strong>Allow multiple uploads</strong><br><small class="muted">Let a customer send more than one file in one visit.</small></span><label class="switch"><input type="checkbox" [ngModel]="allowMultipleUploads" (ngModelChange)="toggleMultipleUploads()"><span></span></label></div>
+      <div class="toggle-row"><span><strong>Auto-delete interval</strong><br><small class="muted">Completed local file data is removed after this time.</small></span><select class="control" [(ngModel)]="autoDeleteTime" (change)="saveAutoDelete()"><option>1 Minute</option><option>5 Minutes</option><option>10 Minutes</option><option>30 Minutes</option><option>1 Hour</option></select></div>
+      <div class="info-note" *ngIf="!mobileLinkWarning"><i class="fa-solid fa-mobile-screen-button"></i> Phones on the same Wi-Fi can scan this code, upload documents or images, and send them straight to your dashboard.</div><div class="info-note" *ngIf="mobileLinkWarning"><i class="fa-solid fa-triangle-exclamation"></i> This QR still uses localhost and cannot open on a phone. Connect this computer and phone to the same Wi-Fi, then choose Refresh for mobile.</div>
+    </section>
+  </div>
+
+  <div class="stats-grid compact" style="margin-top: 1.25rem"><article class="stat-card"><span class="stat-icon"><i class="fa-solid fa-qrcode"></i></span><div><span>QR link visits</span><strong>{{ totalScans }}</strong></div></article><article class="stat-card"><span class="stat-icon warning"><i class="fa-solid fa-cloud-arrow-up"></i></span><div><span>Uploads received</span><strong>{{ totalUploads }}</strong></div></article><article class="stat-card"><span class="stat-icon success"><i class="fa-solid fa-check"></i></span><div><span>Completed prints</span><strong>{{ totalCompleted }}</strong></div></article><article class="stat-card"><span class="stat-icon purple"><i class="fa-solid fa-chart-line"></i></span><div><span>Visit conversion</span><strong>{{ conversionRate }}%</strong></div></article></div>
+</section>

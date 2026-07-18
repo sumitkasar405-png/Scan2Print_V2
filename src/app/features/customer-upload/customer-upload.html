@@ -1,0 +1,376 @@
+﻿<div class="customer-upload-page">
+
+  <!-- ================= LOADING ================= -->
+
+  <div
+    class="state-card"
+    *ngIf="loadingCenter"
+  >
+
+    <h2>
+      Loading Print Center...
+    </h2>
+
+    <p>
+      Please wait.
+    </p>
+
+  </div>
+
+
+  <!-- ================= CENTER ERROR ================= -->
+
+  <div
+    class="state-card error-state"
+    *ngIf="!loadingCenter && centerError"
+  >
+
+    <h2>
+      Invalid QR Code
+    </h2>
+
+    <p>
+      {{ centerError }}
+    </p>
+
+  </div>
+
+
+  <!-- ================= CUSTOMER UPLOAD ================= -->
+
+  <main
+    class="upload-container"
+    *ngIf="!loadingCenter && !centerError && center"
+  >
+
+
+    <!-- ================= BRAND ================= -->
+
+    <header class="brand-header">
+
+      <div class="brand-logo">
+        <img *ngIf="center.logo" [src]="center.logo" [alt]="center.printCenterName + ' logo'" />
+        <span *ngIf="!center.logo">S2P</span>
+      </div>
+
+      <div>
+
+        <h1>
+          Scan2Print
+        </h1>
+
+        <p>
+          Secure Document Printing
+        </p>
+
+      </div>
+
+    </header>
+
+
+    <!-- ================= PRINT CENTER ================= -->
+
+    <section class="center-card">
+
+      <span class="center-label">
+        SEND DOCUMENT TO
+      </span>
+
+      <h2>
+        {{ center.printCenterName }}
+      </h2>
+
+      <p>
+        {{ center.address }}
+      </p>
+
+      <div class="verified-center">
+        ✓ Verified Print Center
+      </div>
+
+    </section>
+
+
+    <!-- ================= UPLOAD CARD ================= -->
+
+    <section class="upload-card">
+
+
+      <!-- ================= HEADING ================= -->
+
+      <div class="section-heading">
+
+        <h2>
+          Send Your Document
+        </h2>
+
+        <p>
+          Select documents or images from your device
+        </p>
+
+      </div>
+
+
+      <!-- ================= FILE PICKER ================= -->
+
+      <label
+        class="file-picker"
+        *ngIf="!selectedFile"
+      >
+
+        <input
+          #fileInput
+          type="file"
+          multiple
+          accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.zip"
+          (change)="onFileSelected($event)"
+        />
+
+        <div class="upload-icon">
+          ↑
+        </div>
+
+        <h3>
+          Select Documents or Images
+        </h3>
+
+        <p>
+          PDF, Word, Images and ZIP Files
+        </p>
+
+        <span>
+          Choose File
+        </span>
+
+      </label>
+
+
+      <!-- ================= SELECTED FILE ================= -->
+
+      <div
+        class="selected-file"
+        *ngIf="selectedFile"
+      >
+
+        <div class="file-icon">
+          FILE
+        </div>
+
+        <div class="file-information">
+
+          <strong>
+            {{ selectedFile.name }}<span *ngIf="selectedFiles.length > 1"> and {{ selectedFiles.length - 1 }} more</span>
+          </strong>
+
+          <span>
+            {{ formatFileSize(selectedFile.size) }}
+          </span>
+
+        </div>
+
+        <button
+          type="button"
+          class="remove-file"
+          (click)="removeFile()"
+        >
+          ×
+        </button>
+
+      </div>
+
+
+      <!-- ================= PRINT OPTIONS ================= -->
+
+      <div class="print-options">
+
+
+        <!-- ================= COPIES ================= -->
+
+        <div class="form-group">
+
+          <label for="copies">
+            Number of Copies
+          </label>
+
+          <input
+            id="copies"
+            name="copies"
+            type="number"
+            min="1"
+            max="100"
+            [(ngModel)]="copies"
+          />
+
+        </div>
+
+
+        <!-- ================= COLOR MODE ================= -->
+
+        <div class="form-group">
+
+          <label for="colorMode">
+            Color Mode
+          </label>
+
+          <select
+            id="colorMode"
+            name="colorMode"
+            [(ngModel)]="colorMode"
+          >
+
+            <option value="black-white">
+              Black & White
+            </option>
+
+            <option value="color">
+              Color
+            </option>
+
+          </select>
+
+        </div>
+
+
+        <!-- ================= PAPER SIZE ================= -->
+
+        <div class="form-group">
+
+          <label for="paperSize">
+            Paper Size
+          </label>
+
+          <select
+            id="paperSize"
+            name="paperSize"
+            [(ngModel)]="paperSize"
+          >
+
+            <option value="A4">
+              A4
+            </option>
+
+            <option value="A3">
+              A3
+            </option>
+
+            <option value="Letter">
+              Letter
+            </option>
+
+          </select>
+
+        </div>
+
+
+        <!-- ================= PRINT SIDE ================= -->
+
+        <div class="form-group">
+
+          <label for="printSide">
+            Print Side
+          </label>
+
+          <select
+            id="printSide"
+            name="printSide"
+            [(ngModel)]="printSide"
+          >
+
+            <option value="single">
+              Single Side
+            </option>
+
+            <option value="double">
+              Double Side
+            </option>
+
+          </select>
+
+        </div>
+
+
+        <!-- ================= INSTRUCTIONS ================= -->
+
+        <div class="form-group full-width">
+
+          <label for="instructions">
+            Printing Instructions
+          </label>
+
+          <textarea
+            id="instructions"
+            name="instructions"
+            rows="4"
+            placeholder="Example: Print clearly, staple pages..."
+            [(ngModel)]="instructions"
+          ></textarea>
+
+        </div>
+
+
+      </div>
+
+
+      <!-- ================= SUCCESS MESSAGE ================= -->
+
+      <div
+        class="message success-message"
+        *ngIf="successMessage"
+      >
+        {{ successMessage }}
+      </div>
+
+
+      <!-- ================= ERROR MESSAGE ================= -->
+
+      <div
+        class="message error-message"
+        *ngIf="errorMessage"
+      >
+        {{ errorMessage }}
+      </div>
+
+      <div class="upload-progress" *ngIf="uploading" role="status" aria-live="polite">
+        <div class="progress-label">
+          <span>{{ retryMessage || ('Uploading ' + currentFileName) }}</span>
+          <strong>{{ uploadProgress }}%</strong>
+        </div>
+        <div class="progress-track" aria-hidden="true"><span [style.width.%]="uploadProgress"></span></div>
+      </div>
+
+
+      <!-- ================= SEND BUTTON ================= -->
+
+      <button
+        type="button"
+        class="send-button"
+        [disabled]="uploading || !selectedFile"
+        (click)="sendDocument()"
+      >
+
+        <span *ngIf="!uploading">
+          Send to Print Center
+        </span>
+
+        <span *ngIf="uploading">
+          Uploading {{ uploadProgress }}%
+        </span>
+
+      </button>
+
+
+      <!-- ================= SECURITY NOTE ================= -->
+
+      <p class="security-note">
+        🔒 Your document is securely sent
+        directly to this print center.
+      </p>
+
+
+    </section>
+
+
+  </main>
+
+
+</div>

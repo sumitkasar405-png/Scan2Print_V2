@@ -1,0 +1,10 @@
+const express = require('express');
+const auth = require('../middleware/authMiddleware');
+const { listUsers, createUser, updateUser, listActivity, listAudit } = require('../controllers/adminController');
+const router = express.Router();
+router.get('/users', auth, listUsers);
+router.post('/users', auth, createUser);
+router.patch('/users/:id', auth, updateUser);
+router.get('/activity', auth, listActivity);
+router.get('/audit', auth, listAudit);
+module.exports = router;

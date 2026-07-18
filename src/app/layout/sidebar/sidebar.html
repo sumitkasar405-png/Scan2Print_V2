@@ -1,0 +1,28 @@
+<aside class="app-sidebar" [class.open]="open">
+  <a class="sidebar-brand" routerLink="/dashboard" (click)="close()" aria-label="Scan2Print dashboard">
+    <img src="/assets/images/Scan2Print.jpeg" alt="Scan2Print logo">
+    <span>
+      <strong>Scan<span>2</span>Print</strong>
+      <small>SCAN • SEND • PRINT</small>
+    </span>
+  </a>
+
+  <nav class="sidebar-navigation" aria-label="Main navigation">
+    <a routerLink="/dashboard" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" (click)="close()"><i class="fa-solid fa-house"></i><span>Dashboard</span></a>
+    <a routerLink="/upload-requests" routerLinkActive="active" (click)="close()"><i class="fa-solid fa-cloud-arrow-up"></i><span>Upload Requests</span><b *ngIf="newUploads">{{ newUploads }}</b></a>
+    <a routerLink="/pending-queue" routerLinkActive="active" (click)="close()"><i class="fa-regular fa-clock"></i><span>Pending Queue</span><b class="warning" *ngIf="pendingRequests">{{ pendingRequests }}</b></a>
+    <a routerLink="/completed-queue" routerLinkActive="active" (click)="close()"><i class="fa-regular fa-circle-check"></i><span>Completed Queue</span></a>
+    <a routerLink="/qr-code" routerLinkActive="active" (click)="close()"><i class="fa-solid fa-qrcode"></i><span>QR Code</span></a>
+    <a routerLink="/printer-status" routerLinkActive="active" (click)="close()"><i class="fa-solid fa-print"></i><span>Printer Status</span></a>
+    <a routerLink="/reports" routerLinkActive="active" (click)="close()"><i class="fa-solid fa-chart-column"></i><span>Reports</span></a>
+    <a routerLink="/settings" routerLinkActive="active" (click)="close()"><i class="fa-solid fa-gear"></i><span>Settings</span></a>
+  </nav>
+
+  <div class="center-card" *ngIf="centerId">
+    <i class="fa-solid fa-store"></i>
+    <span><small>Print Center</small><strong>{{ centerName }}</strong><em>{{ centerId }}</em></span>
+  </div>
+
+  <button type="button" class="sidebar-logout" (click)="logout()"><i class="fa-solid fa-arrow-right-from-bracket"></i><span>Logout</span></button>
+  <p class="sidebar-copyright">© 2026 Scan2Print</p>
+</aside>

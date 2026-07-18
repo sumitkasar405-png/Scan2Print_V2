@@ -1,0 +1,351 @@
+import { CommonModule } from '@angular/common';
+import { HttpClient, HttpEvent, HttpEventType, HttpHeaders, HttpRequest, HttpResponse } from '@angular/common/http';
+import { Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ActivatedRoute } from '@angular/router';
+import { timeout } from 'rxjs';
+import { API_BASE_URL } from '../../core/config/api.config';
+
+interface PublicPrintCenter {
+  printCenterName: string;
+  address: string;
+  centerCode: string;
+  logo: string;
+}
+
+interface PublicCenterResponse {
+  success: boolean;
+  message?: string;
+  center?: PublicPrintCenter;
+}
+
+interface UploadResponse {
+  success: boolean;
+  message: string;
+  printRequests?: Array<{ requestId: string }>;
+}
+
+@Component({
+  selector: 'app-customer-upload',
+  standalone: true,
+  imports: [CommonModule, FormsModule],
+  templateUrl: './customer-upload.html',
+  styleUrl: './customer-upload.css'
+})
+export class CustomerUpload implements OnInit, OnDestroy {
+  private readonly apiUrl = API_BASE_URL;
+  private readonly maxFileSize = 25 * 1024 * 1024;
+  private readonly maxBatchSize = 100 * 1024 * 1024;
+  private readonly maxFiles = 10;
+  private readonly uploadInactivityTimeout = 180_000;
+  private readonly allowedExtensions = new Set(['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png', 'zip']);
+
+  @ViewChild('fileInput') private fileInput?: ElementRef<HTMLInputElement>;
+
+  center: PublicPrintCenter | null = null;
+  centerCode = '';
+  qrToken = '';
+  loadingCenter = true;
+  centerError = '';
+  selectedFile: File | null = null;
+  selectedFiles: File[] = [];
+  copies = 1;
+  colorMode = 'black-white';
+  paperSize = 'A4';
+  printSide = 'single';
+  instructions = '';
+  uploading = false;
+  uploadProgress = 0;
+  currentFileName = '';
+  retryMessage = '';
+  networkOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+  successMessage = '';
+  errorMessage = '';
+
+  constructor(private readonly route: ActivatedRoute, private readonly http: HttpClient) {}
+
+  ngOnInit(): void {
+    const centerCode = this.route.snapshot.paramMap.get('centerCode');
+    if (!centerCode) {
+      this.loadingCenter = false;
+      this.centerError = 'Print center code is missing.';
+      return;
+    }
+
+    this.centerCode = centerCode;
+    this.qrToken = this.route.snapshot.queryParamMap.get('qr')?.trim() || '';
+    this.loadPrintCenter();
+  }
+
+  ngOnDestroy(): void {
+    // HttpClient cancels subscriptions when this component is destroyed; no
+    // shared upload state is retained between customer browser sessions.
+  }
+
+  @HostListener('window:offline')
+  onOffline(): void {
+    this.networkOffline = true;
+    if (this.uploading) this.retryMessage = 'Internet connection lost. Waiting to retry…';
+  }
+
+  @HostListener('window:online')
+  onOnline(): void {
+    this.networkOffline = false;
+    if (this.uploading) this.retryMessage = 'Connection restored. Retrying safely…';
+  }
+
+  private loadPrintCenter(): void {
+    if (!this.qrToken) {
+      this.loadingCenter = false;
+      this.centerError = 'This link is incomplete. Please scan the QR code displayed by the print center.';
+      return;
+    }
+
+    this.loadingCenter = true;
+    this.centerError = '';
+    const url = `${this.apiUrl}/public/centers/${encodeURIComponent(this.centerCode)}?qr=${encodeURIComponent(this.qrToken)}`;
+    this.http.get<PublicCenterResponse>(url).pipe(timeout({ each: 15_000 })).subscribe({
+      next: (response) => {
+        if (!response.success || !response.center) {
+          this.loadingCenter = false;
+          this.centerError = response.message || 'Print center not found.';
+          return;
+        }
+
+        this.center = {
+          printCenterName: String(response.center.printCenterName || 'Scan2Print Center'),
+          address: String(response.center.address || ''),
+          centerCode: String(response.center.centerCode || this.centerCode),
+          logo: String(response.center.logo || ''),
+        };
+        this.loadingCenter = false;
+      },
+      error: (error: any) => {
+        this.loadingCenter = false;
+        this.centerError = error?.name === 'TimeoutError'
+          ? 'The print center is taking too long to respond. Check your connection and try again.'
+          : error?.status === 0
+            ? 'Internet connection lost. Reconnect and scan the QR code again.'
+            : error?.error?.message || 'Invalid or unavailable QR code.';
+      }
+    });
+  }
+
+  onFileSelected(event: Event): void {
+    const input = event.target as HTMLInputElement | null;
+    const files = Array.from(input?.files || []);
+    if (!input || !files.length) return;
+
+    const invalid = files.find((file) => !this.isSupportedFile(file));
+    if (invalid) {
+      this.rejectFiles(`Unsupported file type: ${invalid.name}. Please select PDF, DOC, DOCX, JPG, JPEG, PNG, or ZIP files.`);
+      return;
+    }
+    if (files.some((file) => file.size === 0)) {
+      this.rejectFiles('Empty files cannot be uploaded.');
+      return;
+    }
+    if (files.some((file) => file.size > this.maxFileSize)) {
+      this.rejectFiles('Each file must be 25 MB or less.');
+      return;
+    }
+    if (files.length > this.maxFiles) {
+      this.rejectFiles(`Please select no more than ${this.maxFiles} files at once.`);
+      return;
+    }
+    if (files.reduce((total, file) => total + file.size, 0) > this.maxBatchSize) {
+      this.rejectFiles('The selected files total more than 100 MB. Please upload a smaller batch.');
+      return;
+    }
+
+    this.selectedFiles = files;
+    this.selectedFile = files[0];
+    this.successMessage = '';
+    this.errorMessage = '';
+    this.retryMessage = '';
+  }
+
+  removeFile(): void {
+    this.selectedFile = null;
+    this.selectedFiles = [];
+    this.successMessage = '';
+    this.errorMessage = '';
+    this.retryMessage = '';
+    if (this.fileInput) this.fileInput.nativeElement.value = '';
+  }
+
+  async sendDocument(): Promise<void> {
+    const center = this.center;
+    const files = this.selectedFiles.length ? [...this.selectedFiles] : this.selectedFile ? [this.selectedFile] : [];
+
+    if (!center) {
+      this.errorMessage = 'Print center information is unavailable.';
+      return;
+    }
+    if (!files.length) {
+      this.errorMessage = 'Please select at least one document or image.';
+      return;
+    }
+    if (this.copies < 1 || this.copies > 100) {
+      this.errorMessage = 'Copies must be between 1 and 100.';
+      return;
+    }
+    if (this.networkOffline) {
+      this.errorMessage = 'Internet connection lost. Reconnect and try again.';
+      return;
+    }
+
+    this.uploading = true;
+    this.uploadProgress = 0;
+    this.successMessage = '';
+    this.errorMessage = '';
+    this.retryMessage = '';
+    let completed = 0;
+
+    try {
+      for (const [index, file] of files.entries()) {
+        this.currentFileName = file.name;
+        await this.sendFileWithRetry(file, center, this.createIdempotencyKey(), index, files.length);
+        completed += 1;
+        this.uploadProgress = Math.round((completed / files.length) * 100);
+      }
+      this.successMessage = files.length === 1
+        ? 'File sent to the print center successfully.'
+        : `${files.length} files sent to the print center successfully.`;
+      this.resetUploadForm();
+    } catch (error: any) {
+      const delivered = completed ? `${completed} file${completed === 1 ? '' : 's'} sent. ` : '';
+      this.errorMessage = delivered + this.describeUploadError(error);
+    } finally {
+      this.uploading = false;
+      this.currentFileName = '';
+      this.retryMessage = '';
+    }
+  }
+
+  private async sendFileWithRetry(file: File, center: PublicPrintCenter, idempotencyKey: string, index: number, total: number): Promise<UploadResponse> {
+    const maximumAttempts = 3;
+    let lastError: unknown;
+
+    for (let attempt = 1; attempt <= maximumAttempts; attempt += 1) {
+      try {
+        if (this.networkOffline) await this.waitForConnection();
+        this.retryMessage = attempt > 1 ? `Retrying ${file.name} (${attempt}/${maximumAttempts})…` : '';
+        return await this.uploadFile(file, center, idempotencyKey, index, total);
+      } catch (error) {
+        lastError = error;
+        if (!this.isRetryable(error) || attempt === maximumAttempts) break;
+        this.retryMessage = 'Connection interrupted. Retrying safely…';
+        await this.delay(1_000 * attempt);
+      }
+    }
+
+    throw lastError;
+  }
+
+  private uploadFile(file: File, center: PublicPrintCenter, idempotencyKey: string, index: number, total: number): Promise<UploadResponse> {
+    const formData = new FormData();
+    formData.append('document', file, file.name);
+    formData.append('centerCode', center.centerCode);
+    formData.append('copies', String(this.copies));
+    formData.append('colorMode', this.colorMode);
+    formData.append('paperSize', this.paperSize);
+    formData.append('printSide', this.printSide);
+    formData.append('instructions', this.instructions.trim());
+    formData.append('qrToken', this.qrToken);
+
+    const request = new HttpRequest('POST', `${this.apiUrl}/print-requests`, formData, {
+      reportProgress: true,
+      headers: new HttpHeaders({ 'Idempotency-Key': idempotencyKey }),
+    });
+
+    return new Promise<UploadResponse>((resolve, reject) => {
+      this.http.request<UploadResponse>(request).pipe(timeout({ each: this.uploadInactivityTimeout })).subscribe({
+        next: (event: HttpEvent<UploadResponse>) => {
+          if (event.type === HttpEventType.UploadProgress && event.total) {
+            const withinFile = event.loaded / event.total;
+            this.uploadProgress = Math.min(99, Math.round(((index + withinFile) / total) * 100));
+          }
+          if (event instanceof HttpResponse) resolve(event.body || { success: true, message: 'File uploaded.' });
+        },
+        error: reject,
+      });
+    });
+  }
+
+  private waitForConnection(): Promise<void> {
+    if (!this.networkOffline) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const timeoutId = window.setTimeout(() => {
+        window.removeEventListener('online', onOnline);
+        reject(new Error('CONNECTION_TIMEOUT'));
+      }, 30_000);
+      const onOnline = () => {
+        window.clearTimeout(timeoutId);
+        this.networkOffline = false;
+        window.removeEventListener('online', onOnline);
+        resolve();
+      };
+      window.addEventListener('online', onOnline, { once: true });
+    });
+  }
+
+  private isRetryable(error: any): boolean {
+    const status = Number(error?.status || 0);
+    return error?.name === 'TimeoutError' || error?.message === 'CONNECTION_TIMEOUT' || status === 0 || [408, 425, 429, 500, 502, 503, 504].includes(status);
+  }
+
+  private describeUploadError(error: any): string {
+    if (error?.name === 'TimeoutError' || error?.message === 'CONNECTION_TIMEOUT') return 'Upload timed out. Your files were not duplicated; please try again when the connection is stable.';
+    if (error?.status === 0) return 'Internet connection lost. Please reconnect and try again.';
+    if (error?.status === 413) return 'File too large. Each file must be 25 MB or less.';
+    if (error?.status === 415) return 'Unsupported file type.';
+    if (error?.status === 404) return 'Print Center Not Found.';
+    if (error?.status >= 500) return 'Server temporarily unavailable. Please try again shortly.';
+    return error?.error?.message || 'Upload failed. Please try again.';
+  }
+
+  private createIdempotencyKey(): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      return `upload-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+    }
+    return `upload-${Date.now()}-${Math.random().toString(36).slice(2, 14)}-${Math.random().toString(36).slice(2, 14)}`;
+  }
+
+  private isSupportedFile(file: File): boolean {
+    const extension = file.name.split('.').pop()?.toLowerCase() || '';
+    return this.allowedExtensions.has(extension);
+  }
+
+  private rejectFiles(message: string): void {
+    this.errorMessage = message;
+    this.successMessage = '';
+    this.selectedFile = null;
+    this.selectedFiles = [];
+    if (this.fileInput) this.fileInput.nativeElement.value = '';
+  }
+
+  private resetUploadForm(): void {
+    this.selectedFile = null;
+    this.selectedFiles = [];
+    this.copies = 1;
+    this.colorMode = 'black-white';
+    this.paperSize = 'A4';
+    this.printSide = 'single';
+    this.instructions = '';
+    if (this.fileInput) this.fileInput.nativeElement.value = '';
+  }
+
+  private delay(milliseconds: number): Promise<void> {
+    return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
+  }
+
+  formatFileSize(size: number): string {
+    if (size < 1024) return `${size} B`;
+    if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+    return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  }
+}

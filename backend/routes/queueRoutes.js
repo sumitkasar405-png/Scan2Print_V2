@@ -1,0 +1,10 @@
+const express = require('express');
+const auth = require('../middleware/authMiddleware');
+const { listPending, listCompleted, acceptUpload, rejectUpload, printUpload } = require('../controllers/queueController');
+const router = express.Router();
+router.get('/pending', auth, listPending);
+router.get('/completed', auth, listCompleted);
+router.post('/pending/:id/accept', auth, acceptUpload);
+router.post('/pending/:id/reject', auth, rejectUpload);
+router.post('/pending/:id/print', auth, printUpload);
+module.exports = router;

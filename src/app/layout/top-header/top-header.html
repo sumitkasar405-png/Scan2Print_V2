@@ -1,0 +1,11 @@
+<header class="app-top-header">
+  <div class="header-title">
+    <button type="button" class="menu-button" (click)="menuToggle.emit()" aria-label="Open navigation"><i class="fa-solid fa-bars"></i></button>
+    <div><h1>{{ title }}</h1><p>{{ subtitle }}</p></div>
+  </div>
+  <div class="header-actions">
+    <form class="global-search" (ngSubmit)="search()"><i class="fa-solid fa-magnifying-glass"></i><input [(ngModel)]="searchText" name="globalSearch" type="search" placeholder="Search requests, customers or files"><button type="submit" aria-label="Search"><i class="fa-solid fa-arrow-right"></i></button></form>
+    <button type="button" class="header-icon" (click)="showNotifications()" aria-label="Show notifications"><i class="fa-regular fa-bell"></i></button>
+    <div class="header-profile"><span>{{ centerName.charAt(0).toUpperCase() }}</span><div><strong>{{ centerName }}</strong><small>Print Center</small></div></div>
+  </div>
+</header>

@@ -12,6 +12,27 @@ ng serve
 
 Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
 
+## Permanent QR uploads from phones
+
+Each print center receives one signed, permanent QR link at registration, such
+as `https://scan2print.com/s/PRT-000001?...`. It must be generated against the
+final public HTTPS domain: a QR already printed in a shop is deliberately never
+regenerated, expired, or replaced. Set `PUBLIC_APP_URL=https://scan2print.com`
+before registering centers in production, and route both `/api` and
+`/socket.io` to the backend on that same domain.
+
+For local testing only, start the API and LAN-enabled frontend:
+
+```bash
+npm run start:backend
+npm run start:network
+```
+
+For a phone using mobile data rather than the same Wi-Fi, expose the app through
+a public HTTPS endpoint (for example a temporary Cloudflare Tunnel) *before*
+registering the test print center. Do not use a temporary tunnel URL for a QR
+that will be printed permanently.
+
 ## Code scaffolding
 
 Angular CLI includes powerful code scaffolding tools. To generate a new component, run:

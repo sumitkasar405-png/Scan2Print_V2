@@ -1,0 +1,8 @@
+<div class="app-shell" [class.navigation-open]="navigationOpen">
+  <app-sidebar [open]="navigationOpen" (closeNavigation)="closeNavigation()"></app-sidebar>
+  <main class="app-shell-content">
+    <app-top-header [title]="header.title" [subtitle]="header.subtitle" [searchRoute]="header.searchRoute ?? 'upload-requests'" (menuToggle)="toggleNavigation()"></app-top-header>
+    <router-outlet></router-outlet>
+  </main>
+  <button class="navigation-backdrop" type="button" aria-label="Close navigation" (click)="closeNavigation()"></button>
+</div>

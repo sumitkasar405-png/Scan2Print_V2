@@ -1,0 +1,21 @@
+<section class="page-content">
+  <div class="page-grid two-thirds">
+    <section class="card">
+      <div class="card-heading"><div><h2>Printer connection</h2><p>Browser-based simulation for the current print center.</p></div><div class="card-actions"><button type="button" class="button secondary" (click)="refreshStatus()"><i class="fa-solid fa-rotate"></i>Refresh</button><button type="button" class="button primary" *ngIf="!printer" (click)="addPrinter()"><i class="fa-solid fa-plug"></i>Connect demo printer</button></div></div>
+      <ng-container *ngIf="printer; else offlinePrinter"><div class="overview-list"><div class="overview-row"><span>Printer</span><strong>{{ printer.name }}</strong></div><div class="overview-row"><span>State</span><strong [class.online]="printer.status === 'Ready'" [class.warning]="printer.status !== 'Ready'">{{ printer.status }}</strong></div><div class="overview-row"><span>Connection</span><strong>{{ printer.connection }}</strong></div><div class="overview-row"><span>Driver</span><strong>{{ printer.driverStatus }}</strong></div><div class="overview-row"><span>Paper / toner</span><strong>{{ printer.paperRemaining }}% / {{ printer.tonerLevel }}%</strong></div></div><div class="inline-actions" style="margin-top: 1rem"><button type="button" class="button secondary" (click)="testPrint()"><i class="fa-solid fa-print"></i>Test print</button></div></ng-container>
+      <ng-template #offlinePrinter><div class="empty-state"><i class="fa-solid fa-print"></i><h3>No printer connected</h3><p>Connect the frontend demo printer to simulate printing and queue progress.</p></div></ng-template>
+    </section>
+
+    <section class="card">
+      <div class="card-heading"><div><h2>Current job</h2><p>Live simulated progress</p></div></div>
+      <ng-container *ngIf="currentJob && printer; else noJob"><h3 class="job-title">{{ currentJob.fileName }}</h3><p class="muted">{{ currentJob.customerName }} · {{ currentJob.copies }} copy · {{ currentJob.paperSize }}</p><div class="progress-track" style="margin: 1rem 0 .5rem"><span [style.width.%]="printer.progress"></span></div><div class="overview-row"><span>{{ printer.paused ? 'Paused' : 'Printing' }}</span><strong>{{ printer.progress }}% · ~{{ estimatedTimeLeft }} sec left</strong></div><div class="inline-actions" style="margin-top: 1rem"><button type="button" class="button secondary" *ngIf="!printer.paused" (click)="pauseJob()"><i class="fa-solid fa-pause"></i>Pause</button><button type="button" class="button primary" *ngIf="printer.paused" (click)="resumeJob()"><i class="fa-solid fa-play"></i>Resume</button><button type="button" class="button danger" (click)="cancelJob()"><i class="fa-solid fa-xmark"></i>Cancel</button></div></ng-container>
+      <ng-template #noJob><div class="empty-state"><i class="fa-solid fa-layer-group"></i><h3>No active print job</h3><p>Start a pending request to monitor its progress here.</p></div></ng-template>
+    </section>
+  </div>
+
+  <section class="card" style="margin-top: 1.25rem">
+    <div class="card-heading"><div><h2>Pending jobs</h2><p>{{ pagesPrintedToday }} page{{ pagesPrintedToday === 1 ? '' : 's' }} printed today</p></div><button type="button" class="button secondary" [disabled]="!pendingJobs.length" (click)="clearQueue()"><i class="fa-regular fa-trash-can"></i>Clear queue</button></div>
+    <div class="table-wrap" *ngIf="pendingJobs.length; else noPending"><table class="data-table"><thead><tr><th>Request</th><th>Customer</th><th>Document</th><th>Priority</th><th>Action</th></tr></thead><tbody><tr *ngFor="let job of pendingJobs"><td><strong>{{ job.sequenceNumber }}</strong> · {{ job.id }}</td><td>{{ job.customerName }}</td><td>{{ job.fileName }}<br><span class="muted">{{ job.copies }} copy · {{ job.colorMode === 'color' ? 'Color' : 'B&W' }}</span></td><td><span class="badge" [ngClass]="job.priority">{{ job.priority }}</span></td><td><button type="button" class="button primary small" [disabled]="!!currentJob" (click)="printJob(job)"><i class="fa-solid fa-print"></i>Print</button></td></tr></tbody></table></div>
+    <ng-template #noPending><div class="empty-state"><i class="fa-regular fa-clock"></i><h3>No jobs waiting</h3><p>Accept an upload request to add it to this print queue.</p></div></ng-template>
+  </section>
+</section>

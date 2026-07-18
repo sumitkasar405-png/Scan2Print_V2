@@ -1,0 +1,403 @@
+<div class="upload-requests-page">
+
+  <!-- ================= PAGE HEADER ================= -->
+
+  <div class="page-heading">
+
+    <div>
+
+      <h2>
+        Upload Requests
+      </h2>
+
+      <p>
+        Review documents sent by your customers
+      </p>
+
+    </div>
+
+
+    <button
+      type="button"
+      class="refresh-button"
+      [disabled]="refreshing"
+      (click)="refreshRequests()"
+    >
+
+      <span *ngIf="!refreshing">
+        Refresh
+      </span>
+
+      <span *ngIf="refreshing">
+        Refreshing...
+      </span>
+
+    </button>
+
+  </div>
+
+
+  <!-- ================= SEARCH ================= -->
+
+  <div
+    class="search-section"
+    *ngIf="
+      !loading &&
+      requests.length > 0
+    "
+  >
+
+    <input
+      type="text"
+      class="search-input"
+      placeholder="Search by file name, customer or request ID..."
+      [value]="searchTerm"
+      (input)="onSearch($event)"
+    />
+
+  </div>
+
+
+  <!-- ================= SUCCESS ================= -->
+
+  <div
+    class="page-message success-message"
+    *ngIf="successMessage"
+  >
+
+    <span>
+      {{ successMessage }}
+    </span>
+
+
+    <button
+      type="button"
+      class="message-close"
+      (click)="clearSuccessMessage()"
+    >
+      ×
+    </button>
+
+  </div>
+
+
+  <!-- ================= ERROR ================= -->
+
+  <div
+    class="page-message error-message"
+    *ngIf="errorMessage"
+  >
+
+    <span>
+      {{ errorMessage }}
+    </span>
+
+
+    <button
+      type="button"
+      class="message-close"
+      (click)="clearErrorMessage()"
+    >
+      ×
+    </button>
+
+  </div>
+
+
+  <!-- ================= LOADING ================= -->
+
+  <div
+    class="state-card"
+    *ngIf="loading"
+  >
+
+    <h3>
+      Loading Upload Requests...
+    </h3>
+
+    <p>
+      Fetching live customer documents.
+    </p>
+
+  </div>
+
+
+  <!-- ================= EMPTY STATE ================= -->
+
+  <div
+    class="state-card"
+    *ngIf="
+      !loading &&
+      !errorMessage &&
+      requests.length === 0
+    "
+  >
+
+    <h3>
+      No New Upload Requests
+    </h3>
+
+    <p>
+      Customer documents sent through your QR code
+      will appear here automatically.
+    </p>
+
+  </div>
+
+
+  <!-- ================= SEARCH EMPTY STATE ================= -->
+
+  <div
+    class="state-card"
+    *ngIf="
+      !loading &&
+      requests.length > 0 &&
+      filteredRequests.length === 0
+    "
+  >
+
+    <h3>
+      No Matching Requests
+    </h3>
+
+    <p>
+      No upload request matches your search.
+    </p>
+
+  </div>
+
+
+  <!-- ================= REQUEST GRID ================= -->
+
+  <div
+    class="request-grid"
+    *ngIf="
+      !loading &&
+      filteredRequests.length > 0
+    "
+  >
+
+
+    <article
+      class="request-card"
+      *ngFor="
+        let request of filteredRequests;
+        trackBy: trackRequest
+      "
+    >
+
+
+      <!-- ================= FILE HEADER ================= -->
+
+      <div class="request-header">
+
+        <div class="file-icon">
+
+          FILE
+
+        </div>
+
+
+        <div class="file-heading">
+
+          <h3>
+
+            {{ getFileName(request) }}
+
+          </h3>
+
+
+          <p>
+
+            {{ getFileSize(request) }}
+
+          </p>
+
+        </div>
+
+
+        <span class="new-badge">
+
+          NEW
+
+        </span>
+
+      </div>
+
+
+      <!-- ================= CUSTOMER INFORMATION ================= -->
+
+      <div
+        class="customer-information"
+        *ngIf="request.customerName"
+      >
+
+        <span>
+          Customer
+        </span>
+
+        <strong>
+          {{ request.customerName }}
+        </strong>
+
+      </div>
+
+
+      <!-- ================= REQUEST DETAILS ================= -->
+
+      <div class="request-details">
+
+
+        <div class="detail-item">
+
+          <span>
+            Copies
+          </span>
+
+          <strong>
+
+            {{ request.copies || 1 }}
+
+          </strong>
+
+        </div>
+
+
+        <div class="detail-item">
+
+          <span>
+            Color Mode
+          </span>
+
+          <strong>
+
+            {{ getColorMode(request) }}
+
+          </strong>
+
+        </div>
+
+
+        <div class="detail-item">
+
+          <span>
+            Paper Size
+          </span>
+
+          <strong>
+
+            {{ request.paperSize || 'A4' }}
+
+          </strong>
+
+        </div>
+
+
+        <div class="detail-item">
+
+          <span>
+            Print Side
+          </span>
+
+          <strong>
+
+            {{ getPrintSide(request) }}
+
+          </strong>
+
+        </div>
+
+
+      </div>
+
+
+      <!-- ================= INSTRUCTIONS ================= -->
+
+      <div
+        class="instructions"
+        *ngIf="request.instructions"
+      >
+
+        <span>
+
+          Printing Instructions
+
+        </span>
+
+
+        <p>
+
+          {{ request.instructions }}
+
+        </p>
+
+      </div>
+
+
+      <!-- ================= CREATED DATE ================= -->
+
+      <p class="request-date">
+
+        Received:
+
+        {{ getRequestTime(request) }}
+
+      </p>
+
+
+      <!-- ================= ACTIONS ================= -->
+
+      <div class="request-actions">
+
+
+        <button
+          type="button"
+          class="view-button"
+          [disabled]="isProcessing(request)"
+          (click)="viewDocument(request)"
+        >
+
+          View Document
+
+        </button>
+
+
+        <button
+          type="button"
+          class="accept-button"
+          [disabled]="isProcessing(request)"
+          (click)="acceptRequest(request)"
+        >
+
+
+          <span
+            *ngIf="!isProcessing(request)"
+          >
+
+            Accept Request
+
+          </span>
+
+
+          <span
+            *ngIf="isProcessing(request)"
+          >
+
+            Accepting...
+
+          </span>
+
+
+        </button>
+
+
+      </div>
+
+
+    </article>
+
+
+  </div>
+
+
+</div>
