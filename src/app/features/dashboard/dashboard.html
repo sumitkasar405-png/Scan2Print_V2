@@ -12,8 +12,8 @@
       <div class="card-heading"><div><h2>Recent upload requests</h2><p>Live requests from your unique customer upload link</p></div><a class="button secondary small" routerLink="/upload-requests">View all</a></div>
       <div class="toolbar"><input class="search-control" type="search" [(ngModel)]="searchText" (input)="filterRecentRequests()" placeholder="Search requests, customers or files"></div>
       <div class="table-wrap" *ngIf="filteredRecentRequests.length; else noRecent">
-        <table class="data-table"><thead><tr><th>Request</th><th>Document</th><th>Customer</th><th>Status</th></tr></thead><tbody>
-          <tr *ngFor="let request of filteredRecentRequests"><td><strong>{{ request.id }}</strong></td><td>{{ request.fileName }}</td><td>{{ request.customerName }}</td><td><span class="badge" [ngClass]="request.status">{{ request.status }}</span></td></tr>
+        <table class="data-table"><thead><tr><th>Request</th><th>Document</th><th>Customer</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+          <tr *ngFor="let request of filteredRecentRequests"><td><strong>{{ request.id }}</strong></td><td>{{ request.fileName }}</td><td>{{ request.customerName }}</td><td><span class="badge" [ngClass]="request.status">{{ request.status }}</span></td><td><div class="inline-actions"><button type="button" class="button secondary small icon" (click)="viewRequest(request)" title="View"><i class="fa-regular fa-eye"></i></button><button type="button" class="button primary small" [disabled]="request.status !== 'new' && request.status !== 'pending'" (click)="printRequest(request)"><i class="fa-solid fa-print"></i>Print</button></div></td></tr>
         </tbody></table>
       </div>
       <ng-template #noRecent><div class="empty-state"><i class="fa-solid fa-cloud-arrow-up"></i><h3>No uploads yet</h3><p>Requests sent from your QR upload page will appear here instantly.</p></div></ng-template>
@@ -25,7 +25,7 @@
         <div class="overview-list"><div class="overview-row"><span>Waiting to print</span><strong>{{ pendingRequests }} request{{ pendingRequests === 1 ? '' : 's' }}</strong></div><div class="overview-row"><span>Completed today</span><strong class="online">{{ completedToday }} job{{ completedToday === 1 ? '' : 's' }}</strong></div><div class="overview-row"><span>Queue status</span><strong [class.warning]="pendingRequests">{{ pendingRequests ? 'Needs attention' : 'All clear' }}</strong></div></div>
       </section>
       <section class="card">
-        <div class="card-heading"><div><h2>Printer status</h2><p>Frontend print simulation</p></div></div>
+        <div class="card-heading"><div><h2>Printer status</h2><p>Live status from the connected print service</p></div></div>
         <div class="overview-list"><div class="overview-row"><span>Connection</span><strong [class.online]="printerConnected" [class.warning]="!printerConnected">{{ printerConnected ? 'Online' : 'Offline' }}</strong></div><div class="overview-row"><span>State</span><strong>{{ printerLabel }}</strong></div></div>
         <a class="button primary" routerLink="/printer-status"><i class="fa-solid fa-print"></i>{{ printerConnected ? 'Manage printer' : 'Connect printer' }}</a>
       </section>
@@ -36,4 +36,24 @@
     <div class="card-heading"><div><h2>Quick actions</h2><p>Move through the workflow without losing your workspace</p></div></div>
     <div class="quick-actions"><a class="quick-action" routerLink="/upload-requests"><i class="fa-solid fa-cloud-arrow-up"></i><span><strong>Incoming uploads</strong><small>Review customer files</small></span></a><a class="quick-action" routerLink="/pending-queue"><i class="fa-regular fa-clock"></i><span><strong>Pending queue</strong><small>Start a print job</small></span></a><a class="quick-action" routerLink="/qr-code"><i class="fa-solid fa-qrcode"></i><span><strong>Share QR code</strong><small>Open customer upload link</small></span></a><a class="quick-action" routerLink="/settings"><i class="fa-solid fa-gear"></i><span><strong>Settings</strong><small>Manage preferences</small></span></a></div>
   </section>
+
+  <!-- ================= SECURE PDF VIEWER MODAL ================= -->
+  <div class="viewer-overlay" *ngIf="viewerOpen" (click)="closeViewer()">
+    <div class="viewer-modal" (click)="$event.stopPropagation()">
+      <div class="viewer-header">
+        <div class="viewer-title">
+          <div class="viewer-file-icon">PDF</div>
+          <span class="viewer-filename">{{ viewerFileName }}</span>
+        </div>
+        <button type="button" class="viewer-close-btn" (click)="closeViewer()" title="Close">✕</button>
+      </div>
+      <div class="viewer-loading" *ngIf="viewerLoading">
+        <div class="viewer-spinner"></div>
+        <p>Loading document...</p>
+      </div>
+      <div class="viewer-body" *ngIf="!viewerLoading && viewerUrl">
+        <iframe [src]="viewerUrl" class="viewer-iframe" frameborder="0"></iframe>
+      </div>
+    </div>
+  </div>
 </section>

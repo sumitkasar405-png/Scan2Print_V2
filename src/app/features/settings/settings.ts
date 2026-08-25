@@ -22,6 +22,7 @@ export class Settings implements OnInit {
   activeSection = 'general';
   saveMessage = '';
   settings: CenterSettings;
+  availablePrinters: Array<{ _id: string; name: string }> = [];
   private centerId = '';
 
   constructor(
@@ -42,6 +43,11 @@ export class Settings implements OnInit {
     this.centerId = center.id;
     this.settings = this.settingsService.getForCenter(center.id);
     this.loadServerSettings();
+    this.printerService.printers$.subscribe((printers) => {
+      this.availablePrinters = (printers[center.id] || []).map((printer) => ({ _id: printer._id, name: printer.name }));
+      const selected = this.availablePrinters.find((printer) => printer.name === this.settings.defaultPrinter);
+      if (!selected && this.availablePrinters.length) this.settings.defaultPrinter = this.availablePrinters[0].name;
+    });
   }
 
   saveSettings(): void {
@@ -49,6 +55,8 @@ export class Settings implements OnInit {
     this.settings = { ...this.settings, centerId: this.centerId };
     this.settingsService.save(this.centerId, this.settings);
     this.auth.updateCenter(this.centerId, { centerName: this.settings.centerName });
+    const defaultPrinter = this.availablePrinters.find((printer) => printer.name === this.settings.defaultPrinter);
+    if (defaultPrinter) void this.printerService.setDefaultPrinter(this.centerId, defaultPrinter._id);
     this.http.put<any>(apiUrl('settings'), {
       general: {
         timeZone: this.settings.timeZone,
@@ -150,7 +158,11 @@ export class Settings implements OnInit {
           ...remote.printer,
           ...remote.notifications,
           ...remote.security,
-          autoDeleteTime: this.autoDeleteLabel(Number(remote.autoDeleteMinutes || 5)),
+          autoDeleteTime: this.autoDeleteLabel(
+            Number.isFinite(Number(remote.autoDeleteMinutes)) && remote.autoDeleteMinutes !== null && remote.autoDeleteMinutes !== undefined
+              ? Number(remote.autoDeleteMinutes)
+              : 5
+          ),
         };
         this.settingsService.save(this.centerId, this.settings);
       },
@@ -160,11 +172,13 @@ export class Settings implements OnInit {
   }
 
   private autoDeleteMinutes(): number {
+    if (this.settings.autoDeleteTime.toLowerCase().includes('immediately')) return 0;
     const value = Number.parseInt(this.settings.autoDeleteTime, 10);
     return this.settings.autoDeleteTime.toLowerCase().includes('hour') ? value * 60 : value;
   }
 
   private autoDeleteLabel(minutes: number): string {
+    if (minutes === 0) return 'Immediately after printing';
     if (minutes === 60) return '1 Hour';
     return `${minutes} Minute${minutes === 1 ? '' : 's'}`;
   }

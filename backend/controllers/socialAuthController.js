@@ -38,19 +38,52 @@ async function finishSocialLogin(req, res) {
     if (req.query.error || req.body.error) throw new Error('The identity provider cancelled or rejected sign-in.');
     const code = String(req.query.code || req.body.code || '');
     if (!code) throw new Error('The identity provider did not return an authorization code.');
+
     let suppliedUser = null;
     if (req.body.user) {
       try { suppliedUser = typeof req.body.user === 'string' ? JSON.parse(req.body.user) : req.body.user; } catch { suppliedUser = null; }
     }
+
     const profile = await profileFor(provider, await exchangeCode(provider, code), suppliedUser);
-    const user = await User.findOne({ email: String(profile.email).trim().toLowerCase() });
-    if (!user || user.active === false) {
-      throw new Error('No active Scan2Print account matches this email. Register your print center first, then sign in with this provider.');
+    const email = String(profile.email).trim().toLowerCase();
+
+    let user = await User.findOne({ email });
+
+    // ✅ NEW: Auto-register if user does not exist
+    if (!user) {
+      const nameParts = (profile.name || email.split('@')[0]).trim().split(' ');
+      const firstName = nameParts[0] || 'User';
+      const lastName = nameParts.slice(1).join(' ') || '';
+      const fullName = [firstName, lastName].filter(Boolean).join(' ');
+
+      // Generate unique username from email
+      const baseUsername = email.split('@')[0].replace(/[^a-z0-9]/gi, '').toLowerCase();
+      const existingCount = await User.countDocuments({ username: new RegExp(`^${baseUsername}`, 'i') });
+      const username = existingCount > 0 ? `${baseUsername}${existingCount + 1}` : baseUsername;
+
+      user = new User({
+        fullName,
+        username,
+        email,
+        printCenterName: `${fullName}'s Print Center`,
+        address: 'Please update your address',
+        password: require('crypto').randomBytes(32).toString('hex'), // random password
+        provider,                      // google / microsoft / apple
+        active: true,
+      });
+
+      await user.save();
     }
+
+    if (user.active === false) {
+      throw new Error('Your account has been deactivated. Please contact support.');
+    }
+
     const center = await getCenterForUser(user);
     const session = await createSession(req, user, true);
     setRefreshCookie(res, session.refreshToken, session.expiresAt);
     return socialResult(res, { token: accessToken(user), user: serializeCenter(center, user) });
+
   } catch (error) {
     return socialResult(res, { error: error.message || 'Social sign-in could not be completed.' });
   }

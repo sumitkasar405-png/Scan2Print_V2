@@ -4,7 +4,7 @@ const printerSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true },
   systemName: { type: String, default: '' },
   type: { type: String, enum: ['usb', 'wifi', 'lan', 'ipp', 'thermal', 'laser', 'inkjet'], default: 'usb' },
-  connection: { type: String, enum: ['usb', 'network', 'ipp', 'system'], default: 'system' },
+  connection: { type: String, enum: ['usb', 'network', 'ipp', 'system', 'agent'], default: 'system' },
   ipAddress: { type: String, default: '' },
   ippUrl: { type: String, default: '' },
   driver: { type: String, default: '' },

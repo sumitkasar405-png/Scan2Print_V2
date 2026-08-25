@@ -5,7 +5,9 @@ export type PrintRequestStatus =
   | 'pending'
   | 'printing'
   | 'completed'
-  | 'deleted';
+  | 'deleted'
+  | 'rejected'
+  | 'failed';
 
 
 // ================= PRIORITY =================
@@ -32,6 +34,14 @@ export interface PrintRequest {
   requestId: string;
 
   sequenceNumber: number;
+
+  // Customer-facing "today's number" — resets per QR code, per business day.
+  tokenNumber: number;
+
+  // Set only for multi-file batches: this file's position within the
+  // batch (all files in one batch share the same tokenNumber). Null for
+  // single-file uploads.
+  tokenSubIndex: number | null;
 
 
   // ================= PRINT CENTER =================

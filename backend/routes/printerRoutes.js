@@ -4,6 +4,7 @@ const controller = require('../controllers/printerController');
 const router = express.Router();
 router.get('/', auth, controller.listPrinters);
 router.post('/detect', auth, controller.autoDetect);
+router.post('/agent-credentials', auth, controller.generateAgentCredentials);
 router.post('/', auth, controller.createPrinter);
 router.post('/heartbeat', auth, controller.heartbeat);
 router.post('/jobs/:jobId/status', auth, controller.updateJob);

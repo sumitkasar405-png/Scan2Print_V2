@@ -3,10 +3,16 @@ import {
 } from '@angular/common';
 
 import {
+  ChangeDetectorRef,
   Component,
   OnDestroy,
   OnInit
 } from '@angular/core';
+
+import {
+  DomSanitizer,
+  SafeResourceUrl
+} from '@angular/platform-browser';
 
 import {
   Subscription
@@ -23,6 +29,8 @@ import {
 import {
   PrintRequest
 } from '../../core/models/print-request.model';
+import { PrinterService } from '../../core/services/printer.service';
+import { RealtimeService } from '../../core/services/realtime.service';
 
 
 // ================= COMPONENT =================
@@ -86,10 +94,22 @@ export class UploadRequests
   centerId: string = '';
 
 
+  // ================= PDF VIEWER STATE =================
+
+  viewerOpen: boolean = false;
+
+  viewerLoading: boolean = false;
+
+  viewerFileName: string = '';
+
+  viewerUrl: SafeResourceUrl | null = null;
+
+  private viewerBlobUrl: string | null = null;
+
+
   // ================= SUBSCRIPTIONS =================
 
   private readonly subscription =
-
     new Subscription();
 
 
@@ -101,7 +121,19 @@ export class UploadRequests
       AuthService,
 
     private printRequestService:
-      PrintRequestService
+      PrintRequestService,
+
+    private printer:
+      PrinterService,
+
+    private realtime:
+      RealtimeService,
+
+    private sanitizer:
+      DomSanitizer,
+
+    private cdr:
+      ChangeDetectorRef
 
   ) {}
 
@@ -111,285 +143,177 @@ export class UploadRequests
   ngOnInit(): void {
 
     const center =
-
       this.auth.currentCenter;
-
 
     if (!center) {
 
       this.loading = false;
 
       this.errorMessage =
-        'Print center information not found';
+        'No print center session found. Please log in again.';
 
       return;
 
     }
 
-
-    this.centerId =
-      center.id;
-
-
-    this.userName =
-      center.centerName;
-
-
-    this.subscribeToRequests();
-
-
-    this.printRequestService
-      .refreshRequests();
-
-  }
-
-
-  // ================= SUBSCRIBE TO REQUESTS =================
-
-  private subscribeToRequests(): void {
-
-    const requestSubscription =
-
-      this.printRequestService
-        .forCenter(
-          this.centerId
-        )
-        .subscribe({
-
-          next: (
-            requests:
-              PrintRequest[]
-          ) => {
-
-            this.requests =
-
-              requests.filter(
-
-                (
-                  request:
-                    PrintRequest
-                ) =>
-
-                  request.status ===
-                  'new'
-
-              );
-
-
-            this.applySearch();
-
-
-            this.loading = false;
-
-            this.refreshing = false;
-
-          },
-
-
-          error: (
-            error: unknown
-          ) => {
-
-            console.error(
-
-              'Upload request subscription error:',
-
-              error
-
-            );
-
-
-            this.loading = false;
-
-            this.refreshing = false;
-
-            this.errorMessage =
-
-              'Unable to load upload requests';
-
-          }
-
-        });
-
-
-    this.subscription.add(
-
-      requestSubscription
-
+    this.centerId = String(
+      (center as any)._id ||
+      (center as any).id ||
+      ''
     );
 
+    this.subscription.add(
+      this.printRequestService.requests$.subscribe(
+        requests => {
+          this.requests = requests;
+          this.applySearch();
+          this.loading = false;
+        }
+      )
+    );
+
+    this.subscription.add(
+      this.realtime.events$.subscribe((event) => {
+        if (
+          event.name === 'upload:new' ||
+          event.name === 'uploadCreated' ||
+          event.name === 'upload:updated' ||
+          event.name === 'uploadUpdated'
+        ) {
+          this.printRequestService.refreshRequests();
+        }
+      })
+    );
+
+    this.printRequestService.refreshRequests();
+
   }
 
 
-  // ================= LOAD UPLOAD REQUESTS =================
-
-  loadUploadRequests(): void {
-
-    this.refreshRequests();
-
-  }
-
-
-  // ================= REFRESH REQUESTS =================
+  // ================= REFRESH =================
 
   refreshRequests(): void {
 
     this.refreshing = true;
 
-    this.errorMessage = '';
+    this.printRequestService.refreshRequests();
 
-
-    this.printRequestService
-      .refreshRequests();
-
-
-    window.setTimeout(
-      () => {
-
-        this.refreshing = false;
-
-      },
-      1000
-    );
+    setTimeout(() => {
+      this.refreshing = false;
+    }, 1000);
 
   }
 
 
   // ================= SEARCH =================
 
-  onSearch(
-    event: Event
-  ): void {
-
-    const input =
-
-      event.target as HTMLInputElement;
-
+  onSearch(event: Event): void {
 
     this.searchTerm =
-
-      input.value;
-
+      (event.target as HTMLInputElement).value;
 
     this.applySearch();
 
   }
 
 
-  // ================= APPLY SEARCH =================
-
   private applySearch(): void {
 
     const term =
-
-      this.searchTerm
-        .trim()
-        .toLowerCase();
-
+      this.searchTerm.toLowerCase().trim();
 
     if (!term) {
-
-      this.filteredRequests =
-
-        [...this.requests];
-
+      this.filteredRequests = [...this.requests];
       return;
-
     }
 
-
-    this.filteredRequests =
-
-      this.requests.filter(
-
-        (
-          request:
-            PrintRequest
-        ) => {
-
-
-          const fileName =
-
-            this.getFileName(
-              request
-            )
-              .toLowerCase();
-
-
-          const customerName =
-
-            request.customerName
-              .toLowerCase();
-
-
-          const requestId =
-
-            request.requestId
-              .toLowerCase();
-
-
-          return (
-
-            fileName.includes(
-              term
-            ) ||
-
-            customerName.includes(
-              term
-            ) ||
-
-            requestId.includes(
-              term
-            )
-
-          );
-
-        }
-
-      );
+    this.filteredRequests = this.requests.filter(r =>
+      this.getFileName(r).toLowerCase().includes(term) ||
+      (r.customerName || '').toLowerCase().includes(term) ||
+      this.getRequestId(r).toLowerCase().includes(term)
+    );
 
   }
 
 
-  // ================= VIEW DOCUMENT =================
+  // ================= VIEW DOCUMENT (Secure In-App Modal) =================
 
-  viewDocument(
-    request: PrintRequest
-  ): void {
+  viewDocument(request: PrintRequest): void {
 
-    const requestId =
-
-      this.getRequestId(
-        request
-      );
-
+    const requestId = this.getRequestId(request);
 
     if (!requestId) {
-
-      this.errorMessage =
-
-        'Invalid print request';
-
+      this.errorMessage = 'Invalid print request';
       return;
-
     }
 
+    // Open modal immediately in loading state
+    this.viewerOpen    = true;
+    this.viewerLoading = true;
+    this.viewerFileName = this.getFileName(request);
+    this.viewerUrl     = null;
+    this.cdr.detectChanges();
 
-    const documentUrl =
+    // Revoke any previous blob URL to free memory
+    this.revokeViewerBlob();
 
-      this.printRequestService
-        .getDocumentUrl(
-          requestId
+    this.printRequestService.getDocument(requestId).subscribe({
+
+      next: (file) => {
+
+        // Force PDF MIME type — server may return application/octet-stream
+        const pdfBlob = new Blob([file], { type: 'application/pdf' });
+        const blobUrl = URL.createObjectURL(pdfBlob);
+        this.viewerBlobUrl = blobUrl;
+
+        // #toolbar=0 hides Save / Print / Download in Chrome & Edge
+        this.viewerUrl     = this.sanitizer.bypassSecurityTrustResourceUrl(
+          blobUrl + '#toolbar=0&navpanes=0&scrollbar=1'
         );
+        this.viewerLoading = false;
+
+        // Force Angular to re-render with the new URL
+        this.cdr.detectChanges();
+
+      },
+
+      error: (err) => {
+
+        console.error('[ViewDocument] error:', err);
+        this.viewerLoading = false;
+        this.viewerOpen    = false;
+        this.errorMessage  =
+          err?.error?.message ||
+          `Failed to load document (HTTP ${err?.status ?? 'unknown'})`;
+        this.cdr.detectChanges();
+
+      },
+
+    });
+
+  }
 
 
-    window.open(
+  // ================= CLOSE VIEWER =================
 
-      documentUrl,
+  closeViewer(): void {
 
-      '_blank'
+    this.viewerOpen     = false;
+    this.viewerUrl      = null;
+    this.viewerFileName = '';
+    this.viewerLoading  = false;
+    this.revokeViewerBlob();
 
-    );
+  }
+
+
+  // Revoke blob URL from memory when viewer closes
+  private revokeViewerBlob(): void {
+
+    if (this.viewerBlobUrl) {
+      URL.revokeObjectURL(this.viewerBlobUrl);
+      this.viewerBlobUrl = null;
+    }
 
   }
 
@@ -400,86 +324,33 @@ export class UploadRequests
     request: PrintRequest
   ): void {
 
-    const requestId =
-
-      this.getRequestId(
-        request
-      );
-
+    const requestId = this.getRequestId(request);
 
     if (!requestId) {
-
-      this.errorMessage =
-
-        'Invalid print request';
-
+      this.errorMessage = 'Invalid print request';
       return;
-
     }
 
-
-    this.processingRequestId =
-
-      requestId;
-
-
+    this.processingRequestId = requestId;
     this.successMessage = '';
-
-    this.errorMessage = '';
-
+    this.errorMessage   = '';
 
     this.printRequestService
-      .updatePrintRequestStatus(
-
-        requestId,
-
-        'pending'
-
-      )
+      .updatePrintRequestStatus(requestId, 'pending')
       .subscribe({
 
         next: () => {
-
-          this.processingRequestId =
-
-            null;
-
-
-          this.successMessage =
-
-            'Print request accepted successfully';
-
-
-          this.printRequestService
-            .refreshRequests();
-
+          this.processingRequestId = null;
+          this.successMessage = 'Print request accepted successfully';
+          this.printRequestService.refreshRequests();
         },
 
-
-        error: (
-          error: any
-        ) => {
-
-          console.error(
-
-            'Accept request error:',
-
-            error
-
-          );
-
-
-          this.processingRequestId =
-
-            null;
-
-
+        error: (error: any) => {
+          console.error('Accept request error:', error);
+          this.processingRequestId = null;
           this.errorMessage =
-
             error?.error?.message ||
-
             'Unable to accept print request';
-
         }
 
       });
@@ -487,41 +358,126 @@ export class UploadRequests
   }
 
 
+  // ================= REJECT REQUEST =================
+
+  rejectRequest(request: PrintRequest): void {
+
+    const requestId = this.getRequestId(request);
+    const reason = window.prompt('Reason for rejecting this upload (optional):') || '';
+
+    if (!requestId) return;
+
+    this.processingRequestId = requestId;
+
+    this.printRequestService
+      .updatePrintRequestStatus(requestId, 'rejected', reason)
+      .subscribe({
+        next: () => {
+          this.processingRequestId = null;
+          this.successMessage = 'Print request rejected.';
+          this.printRequestService.refreshRequests();
+        },
+        error: (error) => {
+          this.processingRequestId = null;
+          this.errorMessage =
+            error?.error?.message || 'Unable to reject print request.';
+        },
+      });
+
+  }
+
+
+  // ================= DELETE REQUEST =================
+
+  deleteRequest(request: PrintRequest): void {
+
+    const requestId = this.getRequestId(request);
+
+    if (!requestId || !window.confirm('Permanently delete this uploaded document?')) return;
+
+    this.processingRequestId = requestId;
+
+    this.printRequestService.deletePrintRequest(requestId).subscribe({
+      next: () => {
+        this.processingRequestId = null;
+        this.successMessage = 'Print request deleted.';
+        // Don't rely solely on the realtime socket event to remove this
+        // item — refresh (and optimistically drop it locally) so the UI
+        // updates immediately even if the socket is briefly disconnected.
+        this.requests = this.requests.filter(r => this.getRequestId(r) !== requestId);
+        this.applySearch();
+        this.printRequestService.refreshRequests();
+      },
+      error: (error) => {
+        this.processingRequestId = null;
+        this.errorMessage =
+          error?.error?.message || 'Unable to delete print request.';
+      },
+    });
+
+  }
+
+
+  // ================= PRINT REQUEST =================
+
+  private printDocument(request: PrintRequest): void {
+
+    const centerId = this.auth.activeCenterId;
+    if (!centerId) return;
+    void this.printer.startPrint(centerId, request);
+
+  }
+
+
+  async printRequest(request: PrintRequest): Promise<void> {
+
+    const requestId = this.getRequestId(request);
+    if (!requestId) return;
+
+    this.processingRequestId = requestId;
+
+    const start = () => {
+      this.printDocument({ ...request, status: 'pending' });
+      this.processingRequestId = null;
+    };
+
+    if (request.status === 'new') {
+      this.printRequestService
+        .updatePrintRequestStatus(requestId, 'pending')
+        .subscribe({
+          next:  () => start(),
+          error: (error) => {
+            this.processingRequestId = null;
+            this.errorMessage =
+              error?.error?.message || 'Unable to accept this print request.';
+          },
+        });
+      return;
+    }
+
+    start();
+
+  }
+
+
   // ================= IS PROCESSING =================
 
-  isProcessing(
-    request: PrintRequest
-  ): boolean {
+  isProcessing(request: PrintRequest): boolean {
 
-    return (
-
-      this.processingRequestId ===
-
-      this.getRequestId(
-        request
-      )
-
-    );
+    return this.processingRequestId === this.getRequestId(request);
 
   }
 
 
   // ================= GET REQUEST ID =================
 
-  private getRequestId(
-    request: PrintRequest
-  ): string {
+  private getRequestId(request: PrintRequest): string {
 
     return String(
-
-      request._id ||
-
-      request.id ||
-
+      request._id     ||
+      request.id      ||
       request.requestId ||
-
       ''
-
     );
 
   }
@@ -529,18 +485,12 @@ export class UploadRequests
 
   // ================= GET FILE NAME =================
 
-  getFileName(
-    request: PrintRequest
-  ): string {
+  getFileName(request: PrintRequest): string {
 
     return (
-
       request.originalFileName ||
-
       request.fileName ||
-
       'Document'
-
     );
 
   }
@@ -548,158 +498,59 @@ export class UploadRequests
 
   // ================= GET FILE SIZE =================
 
-  getFileSize(
-    request: PrintRequest
-  ): string {
+  getFileSize(request: PrintRequest): string {
 
-    return this.formatFileSize(
-
-      request.fileSize
-
-    );
+    return this.formatFileSize(request.fileSize);
 
   }
 
 
   // ================= FORMAT FILE SIZE =================
 
-  formatFileSize(
-    size: number
-  ): string {
+  formatFileSize(size: number): string {
 
-    if (!size) {
-
-      return '0 KB';
-
-    }
-
-
-    if (
-      size < 1024
-    ) {
-
-      return `${size} B`;
-
-    }
-
-
-    if (
-      size < 1024 * 1024
-    ) {
-
-      return (
-
-        `${(
-          size / 1024
-        ).toFixed(1)} KB`
-
-      );
-
-    }
-
-
-    return (
-
-      `${(
-        size /
-        (
-          1024 * 1024
-        )
-      ).toFixed(1)} MB`
-
-    );
+    if (!size)              { return '0 KB'; }
+    if (size < 1024)        { return `${size} B`; }
+    if (size < 1024 * 1024) { return `${(size / 1024).toFixed(1)} KB`; }
+    return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 
   }
 
 
   // ================= GET COLOR MODE =================
 
-  getColorMode(
-    request: PrintRequest
-  ): string {
+  getColorMode(request: PrintRequest): string {
 
-    if (
-      request.colorMode ===
-      'color'
-    ) {
-
-      return 'Color';
-
-    }
-
-
-    return 'Black & White';
+    return request.colorMode === 'color' ? 'Color' : 'Black & White';
 
   }
 
 
   // ================= GET PRINT SIDE =================
 
-  getPrintSide(
-    request: PrintRequest
-  ): string {
+  getPrintSide(request: PrintRequest): string {
 
-    if (
-      request.printSide ===
-      'double'
-    ) {
-
-      return 'Double Side';
-
-    }
-
-
-    return 'Single Side';
+    return request.printSide === 'double' ? 'Double Side' : 'Single Side';
 
   }
 
 
   // ================= GET REQUEST TIME =================
 
-  getRequestTime(
-    request: PrintRequest
-  ): string {
+  getRequestTime(request: PrintRequest): string {
 
-    return this.formatDate(
-
-      request.createdAt
-
-    );
+    return this.formatDate(request.createdAt);
 
   }
 
 
   // ================= FORMAT DATE =================
 
-  formatDate(
-    value: string
-  ): string {
+  formatDate(value: string): string {
 
-    if (!value) {
-
-      return '-';
-
-    }
-
-
-    const date =
-
-      new Date(
-        value
-      );
-
-
-    if (
-      Number.isNaN(
-        date.getTime()
-      )
-    ) {
-
-      return '-';
-
-    }
-
-
+    if (!value) { return '-'; }
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) { return '-'; }
     return date.toLocaleString();
 
   }
@@ -707,45 +558,26 @@ export class UploadRequests
 
   // ================= TRACK REQUEST =================
 
-  trackRequest(
-
-    index: number,
-
-    request: PrintRequest
-
-  ): string {
-
-    return this.getRequestId(
-
-      request
-
-    ) || String(index);
-
-  }
+  trackRequest = (index: number, request: PrintRequest): string => {
+    return this.getRequestId(request) || String(index);
+  };
 
 
   // ================= CLEAR SUCCESS =================
 
-  clearSuccessMessage(): void {
-
-    this.successMessage = '';
-
-  }
+  clearSuccessMessage(): void { this.successMessage = ''; }
 
 
   // ================= CLEAR ERROR =================
 
-  clearErrorMessage(): void {
-
-    this.errorMessage = '';
-
-  }
+  clearErrorMessage(): void { this.errorMessage = ''; }
 
 
   // ================= DESTROY =================
 
   ngOnDestroy(): void {
 
+    this.revokeViewerBlob();
     this.subscription.unsubscribe();
 
   }

@@ -1,8 +1,11 @@
+const bcrypt = require('bcryptjs');
 const Printer = require('../models/Printer');
-const PrinterJob = require('../models/PrinterJob');
+const PrintCenter = require('../models/PrintCenter');
+const { randomToken } = require('../utils/crypto');
 const {
   autoDetectForCenter,
   heartbeatPrinter,
+  reconcilePrinterJobs,
   startPrinterJob,
   completePrinterJob,
   updatePrinterJobProgress,
@@ -11,121 +14,174 @@ const {
   restartPrinter,
   testPrinter,
 } = require('../services/printerService');
-const { emitToCenter } = require('../services/socketService');
-const { recordAudit } = require('../services/auditService');
+const { recordActivity, recordAudit } = require('../services/auditService');
 const ApiError = require('../utils/apiError');
 const asyncHandler = require('../utils/asyncHandler');
 
+const centerScope = (req) => req.center._id;
+
 const listPrinters = asyncHandler(async (req, res) => {
-  const printers = await Printer.find({ centerId: req.center._id }).sort({ isDefault: -1, name: 1 });
+  const printers = await Printer.find({ centerId: centerScope(req) }).sort({ isDefault: -1, name: 1 });
   res.json({ success: true, printers });
 });
 
 const autoDetect = asyncHandler(async (req, res) => {
-  const printers = await autoDetectForCenter(req.center._id);
-  printers.forEach((printer) => emitToCenter(req.center._id, 'printer:status', printer.toObject()));
-  res.json({ success: true, printers, message: `${printers.length} system printer(s) detected.` });
+  const printers = await autoDetectForCenter(centerScope(req));
+  res.json({ success: true, printers, message: printers.length ? `${printers.length} printer(s) detected.` : 'No installed printers were found.' });
+});
+
+// Self-service Print Agent onboarding: generate this shop's own MQTT
+// credentials with a single click (see backend/mosquitto/README.md). The
+// plaintext password is only ever returned here, never stored or shown again.
+const generateAgentCredentials = asyncHandler(async (req, res) => {
+  const centerId = centerScope(req);
+  const mqttUsername = `center_${centerId}`;
+  const mqttPassword = randomToken(24);
+  const mqttApiKeyHash = await bcrypt.hash(mqttPassword, Number(process.env.BCRYPT_ROUNDS || 12));
+  const center = await PrintCenter.findByIdAndUpdate(
+    centerId,
+    { $set: { mqttUsername, mqttApiKeyHash, mqttCredentialIssuedAt: new Date() } },
+    { new: true },
+  );
+  if (!center) throw new ApiError(404, 'Print center not found.');
+  await recordAudit(req, { centerId, action: 'printer.agent_credentials_generated', entityType: 'PrintCenter', entityId: centerId });
+  res.json({
+    success: true,
+    credentials: {
+      centerId: String(centerId),
+      mqttUsername,
+      mqttPassword,
+      mqttUrl: process.env.MQTT_PUBLIC_URL || process.env.MQTT_URL || '',
+      apiBaseUrl: process.env.PUBLIC_API_BASE_URL || process.env.PUBLIC_APP_URL || process.env.FRONTEND_URL || '',
+    },
+  });
 });
 
 const createPrinter = asyncHandler(async (req, res) => {
-  const name = String(req.body.name || '').trim();
-  if (!name) throw new ApiError(400, 'Printer name is required.');
-  if (req.body.isDefault) await Printer.updateMany({ centerId: req.center._id }, { $set: { isDefault: false } });
+  const { name, type, connection, ipAddress, ippUrl, driver, paper, systemName } = req.body || {};
+  if (!String(name || '').trim()) throw new ApiError(400, 'A printer name is required.');
   const printer = await Printer.create({
-    centerId: req.center._id, name, systemName: String(req.body.systemName || name), type: req.body.type || 'usb', connection: req.body.connection || 'system',
-    ipAddress: String(req.body.ipAddress || ''), ippUrl: String(req.body.ippUrl || ''), driver: String(req.body.driver || ''), paper: req.body.paper || 'A4', isDefault: Boolean(req.body.isDefault), status: 'unknown',
+    centerId: centerScope(req),
+    name: String(name).trim(),
+    systemName: systemName || '',
+    type: type || 'usb',
+    connection: connection || 'system',
+    ipAddress: ipAddress || '',
+    ippUrl: ippUrl || '',
+    driver: driver || '',
+    paper: paper || 'A4',
   });
-  await recordAudit(req, { centerId: req.center._id, action: 'printer.created', entityType: 'Printer', entityId: printer._id, after: printer.toObject() });
-  res.status(201).json({ success: true, printer: await heartbeatPrinter(printer) });
+  await recordAudit(req, { centerId: centerScope(req), action: 'printer.created', entityType: 'Printer', entityId: printer._id, after: { name: printer.name } });
+  res.status(201).json({ success: true, printer });
 });
 
-const updatePrinter = asyncHandler(async (req, res) => {
-  const printer = await Printer.findOne({ _id: req.params.id, centerId: req.center._id });
-  if (!printer) throw new ApiError(404, 'Printer not found.');
-  const editable = ['name', 'systemName', 'type', 'connection', 'ipAddress', 'ippUrl', 'driver', 'paper', 'paperRemaining', 'tonerLevel', 'enabled', 'isDefault'];
-  editable.forEach((field) => { if (Object.prototype.hasOwnProperty.call(req.body, field)) printer[field] = req.body[field]; });
-  if (printer.isDefault) await Printer.updateMany({ centerId: req.center._id, _id: { $ne: printer._id } }, { $set: { isDefault: false } });
-  await printer.save();
-  emitToCenter(req.center._id, 'printer:status', printer.toObject());
-  res.json({ success: true, printer });
-});
-
+// Used both for POST /printers/heartbeat (refresh every printer for this
+// center) and POST /printers/:id/heartbeat (refresh a single printer).
 const heartbeat = asyncHandler(async (req, res) => {
+  const centerId = centerScope(req);
   if (req.params.id) {
-    const printer = await Printer.findOne({ _id: req.params.id, centerId: req.center._id });
+    const printer = await Printer.findOne({ _id: req.params.id, centerId });
     if (!printer) throw new ApiError(404, 'Printer not found.');
-    return res.json({ success: true, printer: await heartbeatPrinter(printer) });
+    const updated = await heartbeatPrinter(printer);
+    await reconcilePrinterJobs(updated);
+    return res.json({ success: true, printer: updated });
   }
-  const printers = await Printer.find({ centerId: req.center._id });
-  const updated = await Promise.all(printers.map(heartbeatPrinter));
-  res.json({ success: true, printers: updated });
-});
-
-const submitJob = asyncHandler(async (req, res) => {
-  const job = await startPrinterJob({ centerId: req.center._id, uploadId: req.body.uploadId, printerId: req.params.id, actorId: req.user._id });
-  res.status(202).json({ success: true, job });
+  const printers = await Printer.find({ centerId });
+  const refreshed = [];
+  for (const printer of printers) {
+    if (printer.connection === 'agent') { refreshed.push(printer); continue; }
+    try {
+      const updated = await heartbeatPrinter(printer);
+      await reconcilePrinterJobs(updated);
+      refreshed.push(updated);
+    } catch (error) {
+      console.error(`Unable to refresh printer ${printer._id}:`, error.message);
+      refreshed.push(printer);
+    }
+  }
+  res.json({ success: true, printers: refreshed });
 });
 
 const updateJob = asyncHandler(async (req, res) => {
-  const status = String(req.body.status || '');
-  let job;
-  if (['completed', 'failed', 'cancelled'].includes(status)) {
-    job = await completePrinterJob({ centerId: req.center._id, jobId: req.params.jobId, actorId: req.user._id, status, error: String(req.body.error || '') });
-  } else {
-    job = await updatePrinterJobProgress({
-      centerId: req.center._id,
-      jobId: req.params.jobId,
-      progress: req.body.progress,
-      status: status || 'printing',
-    });
-  }
+  const { status, progress = 50, error = '' } = req.body || {};
+  if (!status) throw new ApiError(400, 'A job status is required.');
+  const job = ['completed', 'failed', 'cancelled'].includes(status)
+    ? await completePrinterJob({ centerId: centerScope(req), jobId: req.params.jobId, actorId: req.user._id, status, error })
+    : await updatePrinterJobProgress({ centerId: centerScope(req), jobId: req.params.jobId, progress, status });
   res.json({ success: true, job });
 });
 
+const cancelJobHandler = asyncHandler(async (req, res) => {
+  const job = await cancelPrinterJob({ centerId: centerScope(req), jobId: req.params.jobId, actorId: req.user._id });
+  res.json({ success: true, job });
+});
+
+const submitJob = asyncHandler(async (req, res) => {
+  const { uploadId } = req.body || {};
+  if (!uploadId) throw new ApiError(400, 'An uploadId is required.');
+  const job = await startPrinterJob({ centerId: centerScope(req), uploadId, printerId: req.params.id, actorId: req.user._id });
+  res.status(201).json({ success: true, job, message: 'Print request sent to the printer.' });
+});
+
 const pausePrinter = asyncHandler(async (req, res) => {
-  const printer = await setPrinterPaused({ centerId: req.center._id, printerId: req.params.id, paused: true, actorId: req.user._id });
-  res.json({ success: true, message: 'Printer paused.', printer });
+  const printer = await setPrinterPaused({ centerId: centerScope(req), printerId: req.params.id, paused: true, actorId: req.user._id });
+  res.json({ success: true, printer });
 });
 
 const resumePrinter = asyncHandler(async (req, res) => {
-  const printer = await setPrinterPaused({ centerId: req.center._id, printerId: req.params.id, paused: false, actorId: req.user._id });
-  res.json({ success: true, message: 'Printer resumed.', printer });
+  const printer = await setPrinterPaused({ centerId: centerScope(req), printerId: req.params.id, paused: false, actorId: req.user._id });
+  res.json({ success: true, printer });
 });
 
-const restartPrinterController = asyncHandler(async (req, res) => {
-  const printer = await restartPrinter({ centerId: req.center._id, printerId: req.params.id, actorId: req.user._id });
-  res.json({ success: true, message: 'Printer restarted.', printer });
+const restartPrinterHandler = asyncHandler(async (req, res) => {
+  const printer = await restartPrinter({ centerId: centerScope(req), printerId: req.params.id, actorId: req.user._id });
+  res.json({ success: true, printer });
 });
 
 const reconnectPrinter = asyncHandler(async (req, res) => {
-  const printer = await Printer.findOne({ _id: req.params.id, centerId: req.center._id });
+  const printer = await Printer.findOne({ _id: req.params.id, centerId: centerScope(req) });
   if (!printer) throw new ApiError(404, 'Printer not found.');
   const updated = await heartbeatPrinter(printer);
-  res.json({ success: true, message: 'Printer connection checked.', printer: updated });
+  await reconcilePrinterJobs(updated);
+  await recordActivity({ centerId: centerScope(req), actorId: req.user._id, type: 'printer.reconnected', message: `${updated.name} reconnect was attempted.` });
+  res.json({ success: true, printer: updated });
 });
 
 const testPrint = asyncHandler(async (req, res) => {
-  const result = await testPrinter({ centerId: req.center._id, printerId: req.params.id, actorId: req.user._id });
-  res.status(202).json({ success: true, message: 'Test page submitted to the printer.', result });
+  await testPrinter({ centerId: centerScope(req), printerId: req.params.id, actorId: req.user._id });
+  res.json({ success: true, message: 'Test page submitted to the printer.' });
 });
 
-const cancelJob = asyncHandler(async (req, res) => {
-  const job = await cancelPrinterJob({ centerId: req.center._id, jobId: req.params.jobId, actorId: req.user._id });
-  res.json({ success: true, message: 'Printer job cancelled.', job });
+const updatePrinter = asyncHandler(async (req, res) => {
+  const printer = await Printer.findOne({ _id: req.params.id, centerId: centerScope(req) });
+  if (!printer) throw new ApiError(404, 'Printer not found.');
+  const { name, paper, driver, ipAddress, ippUrl, enabled, isDefault } = req.body || {};
+  if (name !== undefined) printer.name = String(name).trim();
+  if (paper !== undefined) printer.paper = paper;
+  if (driver !== undefined) printer.driver = driver;
+  if (ipAddress !== undefined) printer.ipAddress = ipAddress;
+  if (ippUrl !== undefined) printer.ippUrl = ippUrl;
+  if (enabled !== undefined) printer.enabled = Boolean(enabled);
+  if (isDefault) await Printer.updateMany({ centerId: centerScope(req), _id: { $ne: printer._id } }, { $set: { isDefault: false } });
+  if (isDefault !== undefined) printer.isDefault = Boolean(isDefault);
+  await printer.save();
+  await recordAudit(req, { centerId: centerScope(req), action: 'printer.updated', entityType: 'Printer', entityId: printer._id, after: req.body });
+  res.json({ success: true, printer });
 });
 
 module.exports = {
   listPrinters,
   autoDetect,
+  generateAgentCredentials,
   createPrinter,
-  updatePrinter,
   heartbeat,
-  submitJob,
   updateJob,
+  cancelJob: cancelJobHandler,
+  submitJob,
   pausePrinter,
   resumePrinter,
-  restartPrinter: restartPrinterController,
+  restartPrinter: restartPrinterHandler,
   reconnectPrinter,
   testPrint,
-  cancelJob,
+  updatePrinter,
 };

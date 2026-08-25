@@ -1,147 +1,247 @@
-import { Injectable, OnDestroy } from '@angular/core';
-import { BehaviorSubject } from 'rxjs';
+import { Injectable } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { BehaviorSubject, firstValueFrom } from 'rxjs';
 import { PrintRequest } from '../models/print-request.model';
 import { PrinterState } from '../models/printer.model';
+import { apiUrl } from '../config/api.config';
+import { AuthService } from './auth.service';
 import { NotificationService } from './notification.service';
-import { PrintRequestService } from './print-request.service';
-import { StorageService } from './storage.service';
+import { RealtimeService } from './realtime.service';
 
-const PRINTERS_KEY = 'scan2print.printers';
+interface BackendPrinter {
+  _id: string;
+  id?: string;
+  name: string;
+  systemName?: string;
+  driver?: string;
+  connection?: string;
+  ipAddress?: string;
+  paper?: string;
+  paperRemaining?: number | null;
+  tonerLevel?: number | null;
+  status: string;
+  error?: string;
+  queueDepth?: number;
+  isDefault?: boolean;
+  enabled?: boolean;
+}
+
+interface BackendJob {
+  _id: string;
+  uploadId: string;
+  printerId: string;
+  status: string;
+  progress?: number;
+}
+
+export interface AgentCredentials {
+  centerId: string;
+  mqttUsername: string;
+  mqttPassword: string;
+  mqttUrl: string;
+  apiBaseUrl: string;
+}
 
 @Injectable({ providedIn: 'root' })
-export class PrinterService implements OnDestroy {
-  private readonly statesSubject: BehaviorSubject<Record<string, PrinterState>>;
-  readonly states$;
-  private jobTimer?: ReturnType<typeof setInterval>;
-  private activeCenterId?: string;
+export class PrinterService {
+  private readonly statesSubject = new BehaviorSubject<Record<string, PrinterState>>({});
+  private readonly printersSubject = new BehaviorSubject<Record<string, BackendPrinter[]>>({});
+  private readonly jobs = new Map<string, BackendJob>();
+
+  readonly states$ = this.statesSubject.asObservable();
+  readonly printers$ = this.printersSubject.asObservable();
 
   constructor(
-    private readonly storage: StorageService,
-    private readonly requests: PrintRequestService,
+    private readonly http: HttpClient,
+    private readonly auth: AuthService,
     private readonly notifications: NotificationService,
+    realtime: RealtimeService,
   ) {
-    this.statesSubject = new BehaviorSubject<Record<string, PrinterState>>(
-      this.storage.get<Record<string, PrinterState>>(PRINTERS_KEY, {}),
-    );
-    this.states$ = this.statesSubject.asObservable();
-  }
-
-  ngOnDestroy(): void {
-    if (this.jobTimer) clearInterval(this.jobTimer);
+    this.auth.activeCenter$.subscribe((center) => {
+      if (!center) return;
+      this.loadPrinters(center.id, true);
+    });
+    realtime.events$.subscribe((event) => this.handleRealtimeEvent(event.name, event.payload));
   }
 
   getState(centerId: string): PrinterState {
-    return this.statesSubject.value[centerId] ?? this.defaultState();
+    return this.statesSubject.value[centerId] || this.offlineState();
   }
 
-  connectDemoPrinter(centerId: string): void {
-    this.save(centerId, {
-      ...this.defaultState(),
-      connected: true,
-      name: 'Scan2Print Demo Printer',
-      status: 'Ready',
-      connection: 'Browser demo',
-      driverStatus: 'Simulated',
-    });
-    this.notifications.success('Demo printer connected.');
+  getPrinters(centerId: string): BackendPrinter[] {
+    return this.printersSubject.value[centerId] || [];
   }
+
+  async detectPrinters(centerId: string): Promise<void> {
+    try {
+      const response = await firstValueFrom(this.http.post<{ printers: BackendPrinter[]; message?: string }>(apiUrl('printers/detect'), {}));
+      this.setPrinters(centerId, response.printers || []);
+      this.notifications.success(response.message || 'Installed printers detected.');
+    } catch (error: any) {
+      this.notifications.error(error?.error?.message || 'Could not detect installed printers.');
+    }
+  }
+
+  // Kept as a compatibility alias for existing component bindings. It now
+  // detects real OS printers and never creates browser-only demo data.
+  connectDemoPrinter(centerId: string): void { void this.detectPrinters(centerId); }
 
   refresh(centerId: string): void {
-    const state = this.getState(centerId);
-    this.save(centerId, { ...state, status: state.connected && !state.currentRequestId ? 'Ready' : state.status });
-    this.notifications.info('Printer status refreshed.');
+    this.http.post<{ printers: BackendPrinter[] }>(apiUrl('printers/heartbeat'), {}).subscribe({
+      next: (response) => this.setPrinters(centerId, response.printers || []),
+      error: (error) => this.notifications.error(error?.error?.message || 'Printer status could not be refreshed.'),
+    });
+  }
+
+  async setDefaultPrinter(centerId: string, printerId: string): Promise<void> {
+    try {
+      const response = await firstValueFrom(this.http.patch<{ printer: BackendPrinter }>(apiUrl(`printers/${encodeURIComponent(printerId)}`), { isDefault: true }));
+      this.upsertPrinter(centerId, response.printer);
+    } catch (error: any) {
+      this.notifications.error(error?.error?.message || 'Could not select the default printer.');
+    }
+  }
+
+  // Self-service: generates this shop's own Print Agent credentials with a
+  // single click — no admin, no SSH, nothing outside the browser. The
+  // password is shown once by the backend and never retrievable again.
+  async generateAgentCredentials(): Promise<AgentCredentials | null> {
+    try {
+      const response = await firstValueFrom(
+        this.http.post<{ credentials: AgentCredentials }>(apiUrl('printers/agent-credentials'), {}),
+      );
+      return response.credentials;
+    } catch (error: any) {
+      this.notifications.error(error?.error?.message || 'Could not generate Print Agent credentials.');
+      return null;
+    }
   }
 
   async startPrint(centerId: string, request: PrintRequest): Promise<void> {
-    let state = this.getState(centerId);
-    if (state.currentRequestId) {
-      this.notifications.error('A simulated print job is already in progress. Pause, resume, or cancel it before starting another one.');
+    const printer = this.selectPrinter(centerId);
+    if (!printer) {
+      this.notifications.error('No installed printer is available. Detect a Windows printer first.');
       return;
     }
-    if (!state.connected) {
-      this.connectDemoPrinter(centerId);
-      state = this.getState(centerId);
+    try {
+      const response = await firstValueFrom(this.http.post<{ job: BackendJob; message?: string }>(
+        apiUrl(`queues/pending/${encodeURIComponent(request.id)}/print`), { printerId: printer._id },
+      ));
+      if (response.job) this.updateJob(centerId, response.job);
+      this.notifications.info(response.message || `Sent ${request.fileName} to ${printer.name}.`);
+    } catch (error: any) {
+      this.notifications.error(error?.error?.message || 'The printer could not accept this document.');
     }
-    const changed = this.requests.markPrinting(request.id);
-    if (!changed) {
-      this.notifications.error('This request is no longer pending.');
-      return;
-    }
-    this.activeCenterId = centerId;
-    this.save(centerId, { ...state, status: 'Printing', currentRequestId: request.id, progress: 0, paused: false });
-    this.notifications.info('Printing started. Your browser print dialog may open.');
-    // TODO: Replace with a local print agent or backend printer bridge.
-    window.setTimeout(() => window.print(), 0);
-    this.runProgress(centerId, request.id);
   }
 
   pause(centerId: string): void {
-    const state = this.getState(centerId);
-    if (!state.currentRequestId || state.paused) return;
-    if (this.jobTimer) clearInterval(this.jobTimer);
-    this.save(centerId, { ...state, status: 'Paused', paused: true });
-    this.notifications.info('Simulated print job paused.');
+    const printer = this.selectPrinter(centerId);
+    if (!printer) return;
+    this.http.post(apiUrl(`printers/${encodeURIComponent(printer._id)}/pause`), {}).subscribe({
+      error: (error) => this.notifications.error(error?.error?.message || 'Could not pause the printer.'),
+    });
   }
 
   resume(centerId: string): void {
-    const state = this.getState(centerId);
-    if (!state.currentRequestId || !state.paused) return;
-    this.save(centerId, { ...state, status: 'Printing', paused: false });
-    this.runProgress(centerId, state.currentRequestId);
-    this.notifications.info('Simulated print job resumed.');
+    const printer = this.selectPrinter(centerId);
+    if (!printer) return;
+    this.http.post(apiUrl(`printers/${encodeURIComponent(printer._id)}/resume`), {}).subscribe({
+      error: (error) => this.notifications.error(error?.error?.message || 'Could not resume the printer.'),
+    });
   }
 
   cancel(centerId: string): void {
-    const state = this.getState(centerId);
-    if (!state.currentRequestId) return;
-    if (this.jobTimer) clearInterval(this.jobTimer);
-    this.requests.returnToPending(state.currentRequestId);
-    this.save(centerId, { ...state, status: 'Ready', currentRequestId: undefined, progress: 0, paused: false });
-    this.notifications.info('Print job cancelled and returned to the queue.');
+    const activeJob = [...this.jobs.values()].find((job) => job.printerId === this.selectPrinter(centerId)?._id && ['queued', 'printing', 'paused'].includes(job.status));
+    if (!activeJob) {
+      this.notifications.error('There is no active printer job to cancel.');
+      return;
+    }
+    this.http.post(apiUrl(`printers/jobs/${encodeURIComponent(activeJob._id)}/cancel`), {}).subscribe({
+      error: (error) => this.notifications.error(error?.error?.message || 'Could not cancel the printer job.'),
+    });
   }
 
   testPrint(centerId: string): void {
-    if (!this.getState(centerId).connected) this.connectDemoPrinter(centerId);
-    this.notifications.info('Test print prepared. Use the browser print dialog to continue.');
-    window.setTimeout(() => window.print(), 0);
+    const printer = this.selectPrinter(centerId);
+    if (!printer) {
+      this.notifications.error('No installed printer is available. Detect a Windows printer first.');
+      return;
+    }
+    this.http.post<{ message?: string }>(apiUrl(`printers/${encodeURIComponent(printer._id)}/test-print`), {}).subscribe({
+      next: (response) => this.notifications.info(response.message || 'Test page submitted to the printer.'),
+      error: (error) => this.notifications.error(error?.error?.message || 'Test print could not be submitted.'),
+    });
   }
 
-  private runProgress(centerId: string, requestId: string): void {
-    if (this.jobTimer) clearInterval(this.jobTimer);
-    this.jobTimer = setInterval(() => {
-      const state = this.getState(centerId);
-      if (state.currentRequestId !== requestId || state.paused) return;
-      const progress = Math.min(100, state.progress + 20);
-      if (progress < 100) {
-        this.save(centerId, { ...state, progress });
-        return;
-      }
-      clearInterval(this.jobTimer);
-      this.requests.complete(requestId);
-      this.save(centerId, { ...state, status: 'Ready', currentRequestId: undefined, progress: 0, paused: false });
-      this.notifications.success('Printing completed. The auto-delete countdown has started.');
-    }, 450);
+  private loadPrinters(centerId: string, detectWhenEmpty: boolean): void {
+    this.http.get<{ printers: BackendPrinter[] }>(apiUrl('printers')).subscribe({
+      next: (response) => {
+        const printers = response.printers || [];
+        this.setPrinters(centerId, printers);
+        if (detectWhenEmpty && !printers.length) void this.detectPrinters(centerId);
+      },
+      error: () => this.setPrinters(centerId, []),
+    });
   }
 
-  private save(centerId: string, state: PrinterState): void {
-    const states = { ...this.statesSubject.value, [centerId]: state };
-    this.storage.set(PRINTERS_KEY, states);
-    this.statesSubject.next(states);
+  private handleRealtimeEvent(name: string, payload: any): void {
+    const centerId = this.auth.activeCenterId;
+    if (!centerId) return;
+    if (['printer:status', 'printerStatus'].includes(name)) this.upsertPrinter(centerId, payload);
+    if (name === 'printer:job' && payload) this.updateJob(centerId, payload);
+    if (name === 'connected' || name === 'socket:ready') this.loadPrinters(centerId, false);
   }
 
-  private defaultState(): PrinterState {
-    return {
-      connected: false,
-      name: 'No printer connected',
-      status: 'Offline',
-      connection: 'Not connected',
-      ipAddress: '',
-      paperSize: 'A4',
-      paperRemaining: 100,
-      tonerLevel: 100,
-      driverStatus: 'Not connected',
-      progress: 0,
-      paused: false,
+  private setPrinters(centerId: string, printers: BackendPrinter[]): void {
+    const normalized = printers.filter(Boolean);
+    this.printersSubject.next({ ...this.printersSubject.value, [centerId]: normalized });
+    this.publishState(centerId);
+  }
+
+  private upsertPrinter(centerId: string, incoming: BackendPrinter): void {
+    if (!incoming?._id) return;
+    const current = this.getPrinters(centerId);
+    const index = current.findIndex((printer) => printer._id === incoming._id);
+    const next = [...current];
+    if (index >= 0) next[index] = { ...next[index], ...incoming };
+    else next.push(incoming);
+    this.setPrinters(centerId, next);
+  }
+
+  private updateJob(centerId: string, job: BackendJob): void {
+    if (!job?._id) return;
+    this.jobs.set(job._id, { ...this.jobs.get(job._id), ...job });
+    this.publishState(centerId);
+  }
+
+  private publishState(centerId: string): void {
+    const printer = this.selectPrinter(centerId);
+    const activeJob = printer ? [...this.jobs.values()].find((job) => job.printerId === printer._id && ['queued', 'printing', 'paused'].includes(job.status)) : undefined;
+    const state = printer ? this.stateFromPrinter(printer, activeJob) : this.offlineState();
+    this.statesSubject.next({ ...this.statesSubject.value, [centerId]: state });
+  }
+
+  private selectPrinter(centerId: string): BackendPrinter | undefined {
+    const printers = this.getPrinters(centerId).filter((printer) => printer.enabled !== false);
+    return printers.find((printer) => printer.isDefault) || printers[0];
+  }
+
+  private stateFromPrinter(printer: BackendPrinter, job?: BackendJob): PrinterState {
+    const statusMap: Record<string, PrinterState['status']> = {
+      ready: 'Ready', printing: printer.queueDepth && printer.queueDepth > 1 ? 'Busy' : 'Printing', paused: 'Paused',
+      offline: 'Offline', error: 'Error', unknown: 'Online',
     };
+    const status = statusMap[String(printer.status).toLowerCase()] || 'Online';
+    return {
+      connected: printer.enabled !== false && !['Offline', 'Error'].includes(status), name: printer.name, status,
+      connection: printer.connection || 'System printer', ipAddress: printer.ipAddress || '', paperSize: printer.paper || 'A4',
+      paperRemaining: printer.paperRemaining ?? 0, tonerLevel: printer.tonerLevel ?? 0,
+      driverStatus: printer.error || printer.driver || 'Connected', currentRequestId: job?.uploadId,
+      progress: job?.progress || (job?.status === 'printing' ? 1 : 0), paused: job?.status === 'paused' || status === 'Paused',
+    };
+  }
+
+  private offlineState(): PrinterState {
+    return { connected: false, name: 'No printer detected', status: 'Offline', connection: 'Not connected', ipAddress: '', paperSize: 'A4', paperRemaining: 0, tonerLevel: 0, driverStatus: 'Not connected', progress: 0, paused: false };
   }
 }

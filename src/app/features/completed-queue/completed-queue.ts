@@ -1,7 +1,8 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
+import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { Subscription } from 'rxjs';
 import { PrintRequest } from '../../core/models/print-request.model';
 import { AuthService } from '../../core/services/auth.service';
@@ -40,12 +41,21 @@ export class CompletedQueue implements OnInit, OnDestroy {
   private subscription = new Subscription();
   private timer?: ReturnType<typeof setInterval>;
 
+  // ================= PDF VIEWER STATE (Secure In-App Modal) =================
+  viewerOpen = false;
+  viewerLoading = false;
+  viewerFileName = '';
+  viewerUrl: SafeResourceUrl | null = null;
+  private viewerBlobUrl: string | null = null;
+
   constructor(
     private readonly router: Router,
     private readonly auth: AuthService,
     private readonly requests: PrintRequestService,
     private readonly notifications: NotificationService,
     private readonly settings: SettingsService,
+    private readonly sanitizer: DomSanitizer,
+    private readonly cdr: ChangeDetectorRef,
   ) {}
 
   ngOnInit(): void {
@@ -59,7 +69,7 @@ export class CompletedQueue implements OnInit, OnDestroy {
     }, 1_000);
   }
 
-  ngOnDestroy(): void { this.subscription.unsubscribe(); if (this.timer) clearInterval(this.timer); }
+  ngOnDestroy(): void { this.revokeViewerBlob(); this.subscription.unsubscribe(); if (this.timer) clearInterval(this.timer); }
 
   toggleSidebar(): void { this.sidebarOpen = !this.sidebarOpen; }
 
@@ -112,23 +122,55 @@ export class CompletedQueue implements OnInit, OnDestroy {
     return `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`;
   }
 
+  // ================= VIEW DOCUMENT (Secure In-App Modal) =================
+  // Opens the document inside an in-app viewer instead of a real browser
+  // tab, so the native PDF toolbar (Save / Download / Print) is hidden.
   viewRequest(request: PrintRequest): void {
-    const preview = window.open('', '_blank');
-    if (!preview) {
-      this.notifications.error('Your browser blocked the document preview. Allow pop-ups and try again.');
-      return;
-    }
+    if (!request.id) { this.notifications.error('Invalid print request'); return; }
+
+    this.viewerOpen = true;
+    this.viewerLoading = true;
+    this.viewerFileName = request.fileName || 'Document';
+    this.viewerUrl = null;
+    this.cdr.detectChanges();
+
+    this.revokeViewerBlob();
+
     this.requests.getDocument(request.id).subscribe({
       next: (fileBlob) => {
-        const url = URL.createObjectURL(fileBlob);
-        preview.location.href = url;
-        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        const pdfBlob = new Blob([fileBlob], { type: 'application/pdf' });
+        const blobUrl = URL.createObjectURL(pdfBlob);
+        this.viewerBlobUrl = blobUrl;
+
+        // #toolbar=0 hides Save / Print / Download in Chrome & Edge
+        this.viewerUrl = this.sanitizer.bypassSecurityTrustResourceUrl(
+          blobUrl + '#toolbar=0&navpanes=0&scrollbar=1',
+        );
+        this.viewerLoading = false;
+        this.cdr.detectChanges();
       },
       error: () => {
-        preview.close();
+        this.viewerLoading = false;
+        this.viewerOpen = false;
         this.notifications.info('The auto-delete policy has removed this file.');
+        this.cdr.detectChanges();
       },
     });
+  }
+
+  closeViewer(): void {
+    this.viewerOpen = false;
+    this.viewerUrl = null;
+    this.viewerFileName = '';
+    this.viewerLoading = false;
+    this.revokeViewerBlob();
+  }
+
+  private revokeViewerBlob(): void {
+    if (this.viewerBlobUrl) {
+      URL.revokeObjectURL(this.viewerBlobUrl);
+      this.viewerBlobUrl = null;
+    }
   }
 
   downloadFile(request: PrintRequest): void {

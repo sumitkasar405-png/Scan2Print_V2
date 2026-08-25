@@ -6,6 +6,10 @@ const printerJobSchema = new mongoose.Schema({
   requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   externalJobId: { type: String, default: '' },
   systemJobId: { type: String, default: '', index: true },
+  // Windows spooler jobs are discovered after submission.  Once a job has
+  // been observed, its disappearance from the local spooler is a reliable
+  // terminal completion signal.
+  spoolerSeen: { type: Boolean, default: false },
   status: { type: String, enum: ['queued', 'printing', 'completed', 'failed', 'cancelled', 'paused'], default: 'queued', index: true },
   progress: { type: Number, min: 0, max: 100, default: 0 },
   error: { type: String, default: '' },

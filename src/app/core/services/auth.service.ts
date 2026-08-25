@@ -41,7 +41,9 @@ export interface PrintCenter {
 
   active: boolean;
 
-  password: string;
+  // BUG 1 FIX: password field removed from interface.
+  // Storing raw password string in localStorage is a security risk.
+  // The backend never sends it; this field was unused dead weight.
 
   createdAt: string;
 
@@ -365,15 +367,9 @@ export class AuthService {
 
         user?.active !== false,
 
-      password:
-
-        String(
-
-          user?.password ||
-
-          ''
-
-        ),
+      // BUG 1 FIX: password intentionally NOT stored here.
+      // The backend does not send the hash, and storing any
+      // password-related value on the client is a security mistake.
 
       createdAt:
 

@@ -21,4 +21,19 @@ async function nextPublicId(name, prefix) {
   return { sequence, value: `${prefix}-${String(sequence).padStart(6, '0')}` };
 }
 
-module.exports = { nextSequence, nextPublicId };
+// Customer-facing token number: resets to 1 for each QR code, once per
+// business day (see getBusinessDateKey in utils/businessDay.js). This is
+// deliberately a *different* counter from the internal sequenceNumber
+// above — sequenceNumber must stay globally unique and never reset (it's
+// what the unique index / dedupe logic relies on); tokenNumber is purely
+// what gets shown to the customer/staff as "today's number".
+async function nextTokenNumber(qrId, dateKey) {
+  return nextSequence(`token:${qrId}:${dateKey}`);
+}
+
+async function generateCenterCode() {
+  const { value } = await nextPublicId('centerCode', 'S2P');
+  return value;
+}
+
+module.exports = { nextSequence, nextPublicId, nextTokenNumber, generateCenterCode };

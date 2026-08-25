@@ -5,7 +5,8 @@ const PendingQueue = require('../models/PendingQueue');
 const CompletedQueue = require('../models/CompletedQueue');
 const DeleteJob = require('../models/DeleteJob');
 const QRCode = require('../models/QRCode');
-const { nextPublicId } = require('../utils/ids');
+const { nextPublicId, nextTokenNumber } = require('../utils/ids');
+const { getBusinessDateKey } = require('../utils/businessDay');
 const { fileExtension, canonicalMimeType, moveUploadedFile, removeFile, validateStoredFile } = require('../utils/files');
 const { serializeUpload } = require('../utils/serializers');
 const { getPublicCenterByCode } = require('../services/centerService');
@@ -37,6 +38,8 @@ function publicUploadReceipt(upload) {
     requestId: upload.requestId,
     fileName: upload.originalFileName,
     status: upload.status,
+    tokenNumber: upload.tokenNumber,
+    tokenSubIndex: upload.tokenSubIndex ?? null,
   };
 }
 
@@ -86,7 +89,23 @@ async function publishCreatedUpload(center, upload) {
   }
 }
 
-async function createOnePublicUpload({ file, key, center, activeQr, settings }) {
+// A stalled MongoDB command (dropped connection, VM/WSL network blip, pool
+// exhaustion) has no guaranteed upper bound even with driver-level socket
+// timeouts configured — belt-and-braces, this makes absolutely sure the
+// customer never sees an infinite "Uploading 0%" spinner: either the upload
+// finishes inside this window, or the request fails with a real, retryable
+// error and any already-saved file is cleaned up.
+const UPLOAD_HARD_TIMEOUT_MS = Number(process.env.UPLOAD_HARD_TIMEOUT_MS || 25000);
+
+function withHardTimeout(promise, ms, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new ApiError(503, message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function createOnePublicUpload({ file, key, center, activeQr, settings, tokenNumber, tokenSubIndex }) {
   const existing = await PrintRequest.findOne({ centerId: center._id, idempotencyKey: key });
   if (existing) {
     await removeFile(file.path);
@@ -94,7 +113,7 @@ async function createOnePublicUpload({ file, key, center, activeQr, settings }) 
   }
 
   let finalPath = null;
-  try {
+  const run = async () => {
     const extension = fileExtension(file.originalname);
     if (!await validateStoredFile(file.path, extension)) throw new ApiError(415, 'The uploaded file content does not match its declared type.');
     finalPath = await moveUploadedFile(file, path.join(uploadsRoot, center.shopId));
@@ -106,6 +125,8 @@ async function createOnePublicUpload({ file, key, center, activeQr, settings }) 
         shopId: center.shopId,
         requestId,
         sequenceNumber: sequence,
+        tokenNumber,
+        tokenSubIndex,
         idempotencyKey: key,
         qrId: activeQr._id,
         customerName: settings.customerName,
@@ -137,7 +158,27 @@ async function createOnePublicUpload({ file, key, center, activeQr, settings }) 
 
     await publishCreatedUpload(center, upload);
     return { upload, created: true };
+  };
+
+  const runPromise = run();
+  let timedOut = false;
+  // If the timeout below fires first, `runPromise` may still be mid-flight
+  // (e.g. the database call is stuck) and could resolve or reject moments
+  // later, after we've already responded to the client. Never let that late
+  // settlement crash the process with an unhandled rejection — just log it so
+  // ops can spot a genuinely stuck database connection.
+  runPromise.catch((backgroundError) => {
+    if (timedOut) console.error('Upload finished processing after the client had already timed out:', backgroundError?.message || backgroundError);
+  });
+
+  try {
+    return await withHardTimeout(
+      runPromise,
+      UPLOAD_HARD_TIMEOUT_MS,
+      'The server took too long to process this upload. Please try again.',
+    );
   } catch (error) {
+    if (error?.statusCode === 503) timedOut = true;
     await removeFile(finalPath || file.path).catch(() => undefined);
     throw error;
   }
@@ -176,16 +217,27 @@ const createPrintRequest = asyncHandler(async (req, res) => {
       instructions: text(req.body.instructions, 1000),
     };
 
-    const settled = await Promise.allSettled(files.map((file, index) => createOnePublicUpload({
-      file,
-      key: files.length === 1 ? batchKey : `${batchKey}:${index + 1}`,
-      center,
-      activeQr,
-      settings,
-    })));
-    const rejected = settled.find((result) => result.status === 'rejected');
-    if (rejected?.status === 'rejected') throw rejected.reason;
-    const results = settled.map((result) => result.value);
+    // One token per upload batch (not one per file): if the customer sends
+    // 3 photos in a single upload, they see one number ("Token 5") with the
+    // files inside distinguished as 5.1/5.2/5.3, instead of 3 separate,
+    // confusing token numbers at the print counter.
+    const tokenNumber = await nextTokenNumber(activeQr._id, getBusinessDateKey());
+
+    // Files are processed one at a time (not in parallel) so that
+    // sequenceNumber assignment follows the exact order the customer
+    // selected/queued the files in. Running these concurrently (the
+    // previous Promise.allSettled(files.map(...)) approach) let whichever
+    // file's DB write finished first "win" the lower number, which could
+    // scramble the customer's intended file order.
+    const results = [];
+    for (let index = 0; index < files.length; index += 1) {
+      const file = files[index];
+      const key = files.length === 1 ? batchKey : `${batchKey}:${index + 1}`;
+      const tokenSubIndex = files.length > 1 ? index + 1 : null;
+      // eslint-disable-next-line no-await-in-loop
+      const result = await createOnePublicUpload({ file, key, center, activeQr, settings, tokenNumber, tokenSubIndex });
+      results.push(result);
+    }
     const createdCount = results.filter((result) => result.created).length;
     const receipts = results.map((result) => publicUploadReceipt(result.upload));
     res.status(createdCount ? 201 : 200).json({
@@ -210,7 +262,11 @@ const getPrintRequests = asyncHandler(async (req, res) => {
     const search = new RegExp(String(req.query.search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     filter.$or = [{ requestId: search }, { originalFileName: search }, { customerName: search }];
   }
-  const [items, total] = await Promise.all([PrintRequest.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit), PrintRequest.countDocuments(filter)]);
+  // Sort by sequenceNumber (the order requests were actually created in),
+  // not createdAt: two uploads created in the same millisecond can otherwise
+  // land in an order that depends on storage/insert timing and can even
+  // flip between refreshes.
+  const [items, total] = await Promise.all([PrintRequest.find(filter).sort({ sequenceNumber: -1 }).skip((page - 1) * limit).limit(limit), PrintRequest.countDocuments(filter)]);
   res.json({ success: true, message: 'Print requests fetched successfully.', requests: items.map(serializeUpload), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
 });
 
@@ -226,6 +282,9 @@ const updatePrintRequestStatus = asyncHandler(async (req, res) => {
   const nextStatus = String(req.body.status || '');
   const previousStatus = request.status;
   let updated;
+  if (nextStatus === 'printing' && !request.printerJobId) {
+    throw new ApiError(409, 'Use the Print action to submit this document to a real printer.');
+  }
   if (nextStatus === 'completed' && request.printerJobId) {
     const job = await completePrinterJob({ centerId: req.center._id, jobId: request.printerJobId, actorId: req.user._id, status: 'completed' });
     updated = await PrintRequest.findById(job.uploadId);

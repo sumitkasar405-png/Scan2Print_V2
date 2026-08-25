@@ -7,12 +7,32 @@
   </div>
 
   <section class="card">
-    <div class="card-heading"><div><h2>FIFO print queue</h2><p>Jobs are ordered by acceptance time. Starting a job moves it to completed when simulated printing finishes.</p></div><div class="card-actions"><button type="button" class="button secondary" (click)="refresh()"><i class="fa-solid fa-rotate"></i>Refresh</button><button type="button" class="button secondary" (click)="exportQueue()"><i class="fa-solid fa-file-csv"></i>Export CSV</button></div></div>
+    <div class="card-heading"><div><h2>FIFO print queue</h2><p>Jobs are ordered by acceptance time and update from the real printer spooler.</p></div><div class="card-actions"><button type="button" class="button secondary" (click)="refresh()"><i class="fa-solid fa-rotate"></i>Refresh</button><button type="button" class="button secondary" (click)="exportQueue()"><i class="fa-solid fa-file-csv"></i>Export CSV</button></div></div>
     <div class="toolbar"><input class="search-control" type="search" [(ngModel)]="searchText" (input)="applyFilters()" placeholder="Search requests, customers or files"><select class="control" [(ngModel)]="selectedPriority" (change)="applyFilters()"><option value="all">All priorities</option><option value="high">High priority</option><option value="regular">Regular</option><option value="low">Low</option></select><select class="control" [(ngModel)]="selectedType" (change)="applyFilters()"><option value="all">All file types</option><option value="pdf">PDF</option><option value="jpg">JPG</option><option value="png">PNG</option><option value="doc">DOC</option><option value="docx">DOCX</option></select><select class="control" [(ngModel)]="selectedSort" (change)="applyFilters()"><option value="oldest">FIFO / oldest</option><option value="latest">Newest first</option><option value="sequence">Sequence number</option></select></div>
     <div class="table-wrap" *ngIf="pageItems.length; else emptyQueue"><table class="data-table"><thead><tr><th>#</th><th>Request</th><th>Customer</th><th>Document</th><th>Priority</th><th>Waiting</th><th>Actions</th></tr></thead><tbody>
-      <tr *ngFor="let request of pageItems"><td><strong>{{ request.sequenceNumber }}</strong></td><td>{{ request.id }}</td><td><strong>{{ request.customerName }}</strong><br><span class="muted">{{ request.customerPhone || 'No phone' }}</span></td><td>{{ request.fileName }}<br><span class="muted">{{ request.copies }} copy · {{ request.paperSize }}</span></td><td><span class="badge" [ngClass]="request.priority">{{ request.priority }}</span></td><td>{{ getWaitingMinutes(request) }} min</td><td><div class="inline-actions"><button type="button" class="button secondary small icon" (click)="viewRequest(request)" title="Preview"><i class="fa-regular fa-eye"></i></button><button type="button" class="button secondary small icon" (click)="downloadFile(request)" [disabled]="!canDownload()" title="Download"><i class="fa-solid fa-download"></i></button><button type="button" class="button primary small" (click)="printRequest(request)"><i class="fa-solid fa-print"></i>Print</button></div></td></tr>
+      <tr *ngFor="let request of pageItems"><td><strong>{{ request.tokenNumber }}{{ request.tokenSubIndex ? '.' + request.tokenSubIndex : '' }}</strong></td><td>{{ request.id }}</td><td><strong>{{ request.customerName }}</strong><br><span class="muted">{{ request.customerPhone || 'No phone' }}</span></td><td>{{ request.fileName }}<br><span class="muted">{{ request.copies }} copy · {{ request.paperSize }}</span></td><td><span class="badge" [ngClass]="request.priority">{{ request.priority }}</span></td><td>{{ getWaitingMinutes(request) }} min</td><td><div class="inline-actions"><button type="button" class="button secondary small icon" (click)="viewRequest(request)" title="Preview"><i class="fa-regular fa-eye"></i></button><button type="button" class="button secondary small icon" (click)="downloadFile(request)" [disabled]="!canDownload()" title="Download"><i class="fa-solid fa-download"></i></button><button type="button" class="button primary small" (click)="printRequest(request)"><i class="fa-solid fa-print"></i>Print</button></div></td></tr>
     </tbody></table></div>
     <ng-template #emptyQueue><div class="empty-state"><i class="fa-regular fa-clock"></i><h3>Your print queue is clear</h3><p>Accept a document from Upload Requests to place it here.</p></div></ng-template>
     <div class="pagination"><span>Oldest request has waited {{ oldestWaitingTime }} min</span><button type="button" class="button secondary small" [disabled]="currentPage === 1" (click)="previousPage()">Previous</button><button type="button" class="button secondary small" [disabled]="currentPage * pageSize >= filteredRequests.length" (click)="nextPage()">Next</button></div>
   </section>
+
+  <!-- ================= SECURE PDF VIEWER MODAL ================= -->
+  <div class="viewer-overlay" *ngIf="viewerOpen" (click)="closeViewer()">
+    <div class="viewer-modal" (click)="$event.stopPropagation()">
+      <div class="viewer-header">
+        <div class="viewer-title">
+          <div class="viewer-file-icon">PDF</div>
+          <span class="viewer-filename">{{ viewerFileName }}</span>
+        </div>
+        <button type="button" class="viewer-close-btn" (click)="closeViewer()" title="Close">✕</button>
+      </div>
+      <div class="viewer-loading" *ngIf="viewerLoading">
+        <div class="viewer-spinner"></div>
+        <p>Loading document...</p>
+      </div>
+      <div class="viewer-body" *ngIf="!viewerLoading && viewerUrl">
+        <iframe [src]="viewerUrl" class="viewer-iframe" frameborder="0"></iframe>
+      </div>
+    </div>
+  </div>
 </section>

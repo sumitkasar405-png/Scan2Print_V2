@@ -1,1 +1,153 @@
 :host { display: block; }
+
+
+/* ================= SECURE PDF VIEWER MODAL ================= */
+.viewer-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 20, 50, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  padding: 20px;
+  backdrop-filter: blur(3px);
+}
+
+.viewer-modal {
+  background: #ffffff;
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 860px;
+  height: 88vh;
+  max-height: 900px;
+  box-shadow: 0 24px 80px rgba(5, 20, 50, 0.35);
+  overflow: hidden;
+}
+
+.viewer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid #e4eaf2;
+  background: #f7f9fc;
+  border-radius: 18px 18px 0 0;
+  flex-shrink: 0;
+}
+
+.viewer-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.viewer-file-icon {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: #edf4ff;
+  color: #12366b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.viewer-filename {
+  color: #0b2b5b;
+  font-size: 15px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viewer-close-btn {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border: 1px solid #d8e0ec;
+  background: #ffffff;
+  color: #4a5568;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s;
+}
+
+.viewer-close-btn:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+.viewer-loading {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  color: #718096;
+  font-size: 14px;
+}
+
+.viewer-spinner {
+  width: 40px;
+  height: 40px;
+  border: 3px solid #e2e8f0;
+  border-top-color: #12366b;
+  border-radius: 50%;
+  animation: viewer-spin 0.7s linear infinite;
+}
+
+@keyframes viewer-spin {
+  to { transform: rotate(360deg); }
+}
+
+.viewer-body {
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+}
+
+.viewer-iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+
+  /* Extra layer: hide context menu so right-click → Save is harder */
+  pointer-events: auto;
+}
+
+/* Prevent text selection and right-click inside iframe area */
+.viewer-body {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+@media (max-width: 600px) {
+
+  .viewer-overlay {
+    padding: 0;
+  }
+
+  .viewer-modal {
+    border-radius: 0;
+    height: 100vh;
+    max-height: 100vh;
+  }
+
+}

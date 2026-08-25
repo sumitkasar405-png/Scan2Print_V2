@@ -1,1906 +1,209 @@
-import {
-  Injectable
-} from '@angular/core';
-
-import {
-  HttpClient
-} from '@angular/common/http';
-
-import {
-  BehaviorSubject,
-  forkJoin,
-  Observable,
-  Subscription,
-  catchError,
-  map,
-  of,
-  switchMap,
-  timer
-} from 'rxjs';
-
+import { Injectable } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { BehaviorSubject, Observable, map } from 'rxjs';
 import { apiUrl } from '../config/api.config';
-import { API_BASE_URL } from '../config/api.config';
 import { AuthService } from './auth.service';
-
-import {
-  PrintRequest,
-  PrintRequestStatus,
-  Priority
-} from '../models/print-request.model';
-
-
-// ================= API RESPONSES =================
+import { RealtimeService } from './realtime.service';
+import { PrintRequest, PrintRequestStatus, Priority } from '../models/print-request.model';
 
 export interface PrintRequestsResponse {
-
   success: boolean;
-
   message: string;
-
   requests: any[];
-
+  pagination?: { page: number; limit: number; total: number; pages: number };
 }
-
 
 export interface PrintRequestResponse {
-
   success: boolean;
-
   message: string;
-
   request: any;
-
 }
 
-interface OwnerSocket {
-  on(event: string, listener: (payload: any) => void): OwnerSocket;
-  disconnect(): void;
-}
-
-interface OwnerSocketFactory {
-  (url: string, options: Record<string, unknown>): OwnerSocket;
-}
-
-declare global {
-  interface Window {
-    io?: OwnerSocketFactory;
-  }
-}
-
-
-@Injectable({
-  providedIn: 'root'
-})
+@Injectable({ providedIn: 'root' })
 export class PrintRequestService {
-
-
-  // ================= API URL =================
-
   private readonly apiUrl = apiUrl('print-requests');
-
-
-  // ================= REQUEST STATE =================
-
-  private readonly requestsSubject =
-
-    new BehaviorSubject<PrintRequest[]>([]);
-
-
-  readonly requests$ =
-
-    this.requestsSubject.asObservable();
-
-  private liveUpdates?: Subscription;
-
-  private realtimeSocket?: OwnerSocket;
-  // Incremented only for authoritative Socket.IO mutations. HTTP snapshots
-  // started before a mutation are ignored when they return.
+  private readonly requestsSubject = new BehaviorSubject<PrintRequest[]>([]);
   private latestRealtimeChange = 0;
 
-
-  // ================= CONSTRUCTOR =================
+  readonly requests$ = this.requestsSubject.asObservable();
 
   constructor(
-
-    private http: HttpClient,
-    private auth: AuthService
-
+    private readonly http: HttpClient,
+    private readonly auth: AuthService,
+    realtime: RealtimeService,
   ) {
-
-    console.log(
-      'LIVE PRINT REQUEST SERVICE RUNNING'
-    );
-
-
-    this.auth.activeCenter$
-      .subscribe((center) => {
-        if (!center) {
-          this.stopLiveUpdates();
-          this.requestsSubject.next([]);
-          return;
-        }
-
-        this.startLiveUpdates();
-      });
-
+    this.auth.activeCenter$.subscribe((center) => {
+      if (!center) {
+        this.requestsSubject.next([]);
+        return;
+      }
+      this.refreshRequests();
+    });
+    realtime.events$.subscribe((event) => this.handleRealtimeEvent(event.name, event.payload));
   }
 
-
-  // ==================================================
-  // NORMALIZE BACKEND REQUEST
-  // ==================================================
-
-  private normalizeRequest(
-
-    request: any,
-
-    index: number = 0
-
-  ): PrintRequest {
-
-
-    // ================= SAFE REQUEST ID =================
-
-    const requestId: string =
-
-      String(
-
-        request?._id ||
-
-        request?.id ||
-
-        request?.requestId ||
-
-        ''
-
-      );
-
-
-    // ================= SAFE CREATED DATE =================
-
-    const createdAt: string =
-
-      this.normalizeDate(
-
-        request?.createdAt ||
-
-        request?.uploadedAt ||
-
-        new Date().toISOString()
-
-      ) || new Date().toISOString();
-
-
-    // ================= SAFE STATUS =================
-
-    const status:
-
-      PrintRequestStatus =
-
-      this.normalizeStatus(
-
-        request?.status
-
-      );
-
-
-    // ================= SAFE PRIORITY =================
-
-    const priority:
-
-      Priority =
-
-      this.normalizePriority(
-
-        request?.priority
-
-      );
-
-
-    // ================= NORMALIZED REQUEST =================
-
-    return {
-
-
-      // ================= DATABASE =================
-
-      _id:
-        requestId,
-
-      id:
-        requestId,
-
-
-      // ================= REQUEST INFORMATION =================
-
-      requestId:
-
-        String(
-
-          request?.requestId ||
-
-          requestId
-
-        ),
-
-      sequenceNumber:
-
-        Number(
-
-          request?.sequenceNumber
-
-        ) ||
-
-        index + 1,
-
-
-      // ================= PRINT CENTER =================
-
-      centerId:
-
-        String(
-
-          request?.centerId?._id ||
-
-          request?.centerId?.id ||
-
-          request?.centerId ||
-
-          ''
-
-        ),
-
-      printCenterName:
-
-        String(
-
-          request?.printCenterName ||
-
-          request?.centerName ||
-
-          request?.centerId?.printCenterName ||
-
-          request?.centerId?.centerName ||
-
-          ''
-
-        ),
-
-
-      // ================= CUSTOMER =================
-
-      customerName:
-
-        String(
-
-          request?.customerName ||
-
-          'Customer'
-
-        ),
-
-      customerMobile:
-
-        String(
-
-          request?.customerMobile ||
-
-          request?.customerPhone ||
-
-          ''
-
-        ),
-
-      customerPhone:
-
-        String(
-
-          request?.customerPhone ||
-
-          request?.customerMobile ||
-
-          ''
-
-        ),
-
-
-      // ================= DOCUMENT =================
-
-      originalFileName:
-
-        String(
-
-          request?.originalFileName ||
-
-          request?.fileName ||
-
-          'Document'
-
-        ),
-
-      fileName:
-
-        String(
-
-          request?.fileName ||
-
-          request?.originalFileName ||
-
-          'Document'
-
-        ),
-
-      storedFileName:
-
-        request?.storedFileName
-
-          ? String(
-              request.storedFileName
-            )
-
-          : undefined,
-
-      filePath:
-
-        request?.filePath
-
-          ? String(
-              request.filePath
-            )
-
-          : undefined,
-
-      fileUrl:
-
-        request?.fileUrl
-
-          ? String(
-              request.fileUrl
-            )
-
-          : undefined,
-
-      fileData:
-
-        request?.fileData
-
-          ? String(
-              request.fileData
-            )
-
-          : null,
-
-      fileType:
-
-        String(
-
-          request?.fileType ||
-
-          request?.mimeType ||
-
-          this.getFileTypeFromName(
-
-            request?.originalFileName ||
-
-            request?.fileName ||
-
-            ''
-
-          )
-
-        ),
-
-      mimeType:
-
-        String(
-
-          request?.mimeType ||
-
-          request?.fileType ||
-
-          'application/octet-stream'
-
-        ),
-
-      fileSize:
-
-        Number(
-
-          request?.fileSize
-
-        ) || 0,
-
-
-      // ================= PRINT OPTIONS =================
-
-      copies:
-
-        Number(
-
-          request?.copies
-
-        ) || 1,
-
-      colorMode:
-
-        String(
-
-          request?.colorMode ||
-
-          'black-white'
-
-        ),
-
-      paperSize:
-
-        String(
-
-          request?.paperSize ||
-
-          'A4'
-
-        ),
-
-      printSide:
-
-        String(
-
-          request?.printSide ||
-
-          'single'
-
-        ),
-
-      instructions:
-
-        String(
-
-          request?.instructions ||
-
-          ''
-
-        ),
-
-      pages:
-
-        Number(
-
-          request?.pages
-
-        ) || 1,
-
-      priority:
-        priority,
-
-
-      // ================= STATUS =================
-
-      status:
-        status,
-
-
-      // ================= PRINT INFORMATION =================
-
-      printedBy:
-
-        String(
-
-          request?.printedBy ||
-
-          'Print Center'
-
-        ),
-
-      printTimeSeconds:
-
-        Number(
-
-          request?.printTimeSeconds
-
-        ) || 0,
-
-
-      // ================= DATES =================
-
-      uploadedAt:
-
-        this.normalizeDate(
-
-          request?.uploadedAt ||
-
-          createdAt
-
-        ) ||
-
-        createdAt,
-
-      acceptedAt:
-
-        this.normalizeDate(
-
-          request?.acceptedAt
-
-        ),
-
-      createdAt:
-        createdAt,
-
-      updatedAt:
-
-        this.normalizeDate(
-
-          request?.updatedAt ||
-
-          createdAt
-
-        ) ||
-
-        createdAt,
-
-      completedAt:
-
-        this.normalizeDate(
-
-          request?.completedAt
-
-        ),
-
-      deleteAt:
-
-        this.normalizeDate(
-
-          request?.deleteAt
-
-        )
-
-    };
-
+  getPrintRequests(): Observable<PrintRequestsResponse> {
+    return this.http.get<PrintRequestsResponse>(this.apiUrl);
   }
 
-
-  // ==================================================
-  // NORMALIZE DATE
-  // ==================================================
-
-  private normalizeDate(
-
-    value: unknown
-
-  ): string | null {
-
-
-    if (!value) {
-
-      return null;
-
-    }
-
-
-    if (
-      value instanceof Date
-    ) {
-
-      return value.toISOString();
-
-    }
-
-
-    const date =
-
-      new Date(
-
-        String(value)
-
-      );
-
-
-    if (
-
-      Number.isNaN(
-
-        date.getTime()
-
-      )
-
-    ) {
-
-      return null;
-
-    }
-
-
-    return date.toISOString();
-
+  getNormalizedPrintRequestById(requestId: string): Observable<PrintRequest> {
+    return this.http.get<PrintRequestResponse>(`${this.apiUrl}/${encodeURIComponent(requestId)}`)
+      .pipe(map((response) => this.normalizeRequest(response.request)));
   }
 
-
-  // ==================================================
-  // NORMALIZE STATUS
-  // ==================================================
-
-  private normalizeStatus(
-
-    value: unknown
-
-  ): PrintRequestStatus {
-
-
-    switch (value) {
-
-      case 'pending':
-
-        return 'pending';
-
-
-      case 'printing':
-
-        return 'printing';
-
-
-      case 'completed':
-
-        return 'completed';
-
-
-      case 'deleted':
-
-        return 'deleted';
-
-
-      case 'new':
-
-      default:
-
-        return 'new';
-
-    }
-
+  updatePrintRequestStatus(requestId: string, status: PrintRequestStatus | 'rejected' | 'failed', reason = ''): Observable<PrintRequestResponse> {
+    return this.http.patch<PrintRequestResponse>(`${this.apiUrl}/${encodeURIComponent(requestId)}/status`, {
+      status, ...(reason ? { reason } : {}),
+    });
   }
 
-
-  // ==================================================
-  // NORMALIZE PRIORITY
-  // ==================================================
-
-  private normalizePriority(
-
-    value: unknown
-
-  ): Priority {
-
-
-    switch (value) {
-
-      case 'high':
-
-        return 'high';
-
-
-      case 'urgent':
-
-        return 'urgent';
-
-
-      case 'normal':
-
-      default:
-
-        return 'normal';
-
-    }
-
+  getDocumentUrl(requestId: string): string {
+    return `${this.apiUrl}/${encodeURIComponent(requestId)}/document`;
   }
 
-
-  // ==================================================
-  // GET FILE TYPE FROM NAME
-  // ==================================================
-
-  private getFileTypeFromName(
-
-    fileName: unknown
-
-  ): string {
-
-
-    const safeFileName =
-
-      String(
-
-        fileName ||
-
-        ''
-
-      );
-
-
-    const extension =
-
-      safeFileName
-
-        .split('.')
-
-        .pop()
-
-        ?.toLowerCase();
-
-
-    return extension || 'document';
-
+  getDocument(requestId: string): Observable<Blob> {
+    return this.http.get(this.getDocumentUrl(requestId), { responseType: 'blob' });
   }
 
-
-  // ==================================================
-  // SET REQUEST STATE
-  // ==================================================
-
-  private setRequests(
-
-    requests: any[]
-
-  ): void {
-
-
-    const normalizedRequests:
-
-      PrintRequest[] =
-
-      requests.map(
-
-        (
-
-          request: any,
-
-          index: number
-
-        ) =>
-
-          this.normalizeRequest(
-
-            request,
-
-            index
-
-          )
-
-      );
-
-
-    this.requestsSubject.next(
-
-      normalizedRequests
-
-    );
-
+  deletePrintRequest(requestId: string): Observable<{ success: boolean; message: string }> {
+    return this.http.delete<{ success: boolean; message: string }>(`${this.apiUrl}/${encodeURIComponent(requestId)}`);
   }
 
-
-  // ==================================================
-  // REFRESH LIVE REQUESTS
-  // ==================================================
+  deletePrintRequests(requestIds: string[]): Observable<unknown> {
+    return new Observable((subscriber) => {
+      Promise.all(requestIds.map((id) => new Promise<void>((resolve, reject) => {
+        this.deletePrintRequest(id).subscribe({ next: () => resolve(), error: reject });
+      }))).then(() => { subscriber.next( undefined ); subscriber.complete(); }).catch((error) => subscriber.error(error));
+    });
+  }
 
   refreshRequests(): void {
-
-    const refreshStartedAfterRealtimeChange = this.latestRealtimeChange;
-
-
-    const token =
-
-      localStorage.getItem(
-
-        'token'
-
-      );
-
-
-    if (!token) {
-
-      console.warn(
-
-        'PRINT REQUEST REFRESH SKIPPED: NO TOKEN'
-
-      );
-
-
-      this.requestsSubject.next(
-
-        []
-
-      );
-
-
-      return;
-
-    }
-
-
-    this.getPrintRequests()
-
-      .subscribe({
-
-
-        next: (
-
-          response:
-            PrintRequestsResponse
-
-        ) => {
-
-          if (refreshStartedAfterRealtimeChange !== this.latestRealtimeChange) {
-            return;
-          }
-
-
-          console.log(
-
-            'LIVE PRINT REQUESTS:',
-
-            response.requests
-
-          );
-
-
-          this.setRequests(
-
-            response.requests || []
-
-          );
-
-        },
-
-
-        error: (
-
-          error: any
-
-        ) => {
-
-
-          console.error(
-
-            'REFRESH PRINT REQUEST ERROR:',
-
-            error
-
-          );
-
-        }
-
-      });
-
-  }
-
-
-  // ==================================================
-  // LIVE UPDATES
-  // ==================================================
-
-  private startLiveUpdates(): void {
-
-    this.stopLiveUpdates();
-
-    this.connectRealtimeSocket();
-
-    // Socket.IO delivers upload changes immediately. This low-frequency poll
-    // is deliberately only a recovery path for captive portals, corporate
-    // proxies, or a phone/laptop network that blocks WebSockets.
-    this.liveUpdates = timer(0, 30_000)
-      .pipe(
-        switchMap(() => {
-          const refreshStartedAfterRealtimeChange = this.latestRealtimeChange;
-          return this.getPrintRequests().pipe(
-            map((response) => ({ response, refreshStartedAfterRealtimeChange })),
-            catchError(() => of(null))
-          );
-        })
-      )
-      .subscribe((snapshot) => {
-        if (snapshot?.response?.success && snapshot.refreshStartedAfterRealtimeChange === this.latestRealtimeChange) {
-          this.setRequests(snapshot.response.requests || []);
-        }
-      });
-
-  }
-
-
-  private stopLiveUpdates(): void {
-
-    this.liveUpdates?.unsubscribe();
-    this.liveUpdates = undefined;
-    this.realtimeSocket?.disconnect();
-    this.realtimeSocket = undefined;
-
-  }
-
-
-  // ==================================================
-  // SOCKET.IO REAL-TIME UPDATES
-  // ==================================================
-
-  private connectRealtimeSocket(): void {
-
-    if (typeof window === 'undefined' || !window.io) {
-      return;
-    }
-
-    const token = this.auth.getToken();
-
-    if (!token) {
-      return;
-    }
-
-    const api = new URL(API_BASE_URL, window.location.origin);
-
-    this.realtimeSocket = window.io(api.origin, {
-      path: '/socket.io',
-      auth: { token },
-      transports: ['websocket', 'polling'],
-      reconnection: true,
-      reconnectionAttempts: Infinity,
-      reconnectionDelay: 1_000,
-      reconnectionDelayMax: 10_000,
-      timeout: 10_000,
+    if (!this.auth.getToken()) return;
+    const startedAt = this.latestRealtimeChange;
+    this.getPrintRequests().subscribe({
+      next: (response) => {
+        if (response.success && startedAt === this.latestRealtimeChange) this.setRequests(response.requests || []);
+      },
+      error: () => undefined,
     });
-
-    // Fetch once the authenticated room is joined. This closes the small race
-    // where a job lands after the initial HTTP snapshot but before Socket.IO
-    // finishes connecting.
-    this.realtimeSocket.on('connect', () => this.refreshRequests());
-    this.realtimeSocket.on('socket:ready', () => this.refreshRequests());
-    this.realtimeSocket.on('upload:new', (upload) => this.upsertLiveRequest(upload));
-    this.realtimeSocket.on('upload:updated', (upload) => this.upsertLiveRequest(upload));
-    this.realtimeSocket.on('upload:completed', (upload) => this.upsertLiveRequest(upload));
-    this.realtimeSocket.on('queue:updated', (event) => this.upsertLiveRequest(event?.upload));
-    this.realtimeSocket.on('upload:deleted', (event) => this.removeLiveRequest(event?.uploadId));
   }
 
+  forCenter(centerId: string): Observable<PrintRequest[]> {
+    return this.requests$.pipe(map((requests) => requests.filter((request) => request.centerId === centerId)));
+  }
 
-  private upsertLiveRequest(upload: any): void {
+  listForCenter(centerId: string): PrintRequest[] {
+    return this.requestsSubject.value.filter((request) => request.centerId === centerId);
+  }
 
-    if (!upload) {
+  /** Server retention is authoritative; this only removes an already expired visual item until its socket event arrives. */
+  cleanupExpired(refresh = true): number {
+    const now = Date.now();
+    const active = this.requestsSubject.value.filter((request) => !request.deleteAt || Date.parse(request.deleteAt) > now);
+    const removed = this.requestsSubject.value.length - active.length;
+    if (removed) this.requestsSubject.next(active);
+    if (refresh) this.refreshRequests();
+    return removed;
+  }
+
+  // Compatibility helpers used by older pages. They perform real API calls;
+  // no request is fabricated in the browser.
+  accept(requestId: string): PrintRequest | null {
+    const request = this.findLocalRequest(requestId);
+    this.updatePrintRequestStatus(requestId, 'pending').subscribe({ next: () => this.refreshRequests(), error: () => this.refreshRequests() });
+    return request;
+  }
+
+  markPrinting(requestId: string): PrintRequest | null { return this.findLocalRequest(requestId); }
+  returnToPending(requestId: string): void { this.updatePrintRequestStatus(requestId, 'pending').subscribe({ next: () => this.refreshRequests(), error: () => this.refreshRequests() }); }
+  complete(requestId: string): void { this.updatePrintRequestStatus(requestId, 'completed').subscribe({ next: () => this.refreshRequests(), error: () => this.refreshRequests() }); }
+  removePendingForCenter(centerId: string): void { this.requestsSubject.next(this.requestsSubject.value.filter((request) => !(request.centerId === centerId && ['pending', 'printing'].includes(request.status)))); }
+  removeCompletedForCenter(centerId: string): void { this.requestsSubject.next(this.requestsSubject.value.filter((request) => !(request.centerId === centerId && request.status === 'completed'))); }
+
+  private handleRealtimeEvent(name: string, payload: any): void {
+    if (name === 'connected' || name === 'socket:ready') {
+      this.refreshRequests();
       return;
     }
-
-    const normalized = this.normalizeRequest(upload);
-    const activeCenterId = this.auth.activeCenterId;
-
-    if (!activeCenterId || normalized.centerId !== activeCenterId) {
+    if (['upload:new', 'upload:updated', 'upload:completed', 'uploadCreated', 'uploadUpdated', 'printStarted', 'printCompleted'].includes(name)) {
+      this.upsertLiveRequest(payload?.upload || payload);
       return;
     }
+    if (['queue:updated', 'queueUpdated', 'statusChanged'].includes(name)) {
+      this.upsertLiveRequest(payload?.upload);
+      return;
+    }
+    if (['upload:deleted', 'fileDeleted'].includes(name)) this.removeLiveRequest(payload?.uploadId);
+  }
 
+  private setRequests(requests: any[]): void {
+    this.requestsSubject.next(requests.map((request, index) => this.normalizeRequest(request, index)));
+  }
+
+  private upsertLiveRequest(raw: any): void {
+    if (!raw) return;
+    const request = this.normalizeRequest(raw);
+    if (request.centerId !== this.auth.activeCenterId) return;
     this.latestRealtimeChange += 1;
-
     const current = this.requestsSubject.value;
-    const index = current.findIndex((request) => request.id === normalized.id);
+    const index = current.findIndex((item) => item.id === request.id);
     const next = [...current];
-
-    if (index >= 0) {
-      next[index] = normalized;
-    } else {
-      next.unshift(normalized);
-    }
-
+    if (index >= 0) next[index] = request;
+    else next.unshift(request);
     this.requestsSubject.next(next);
   }
 
-
-  private removeLiveRequest(uploadId: unknown): void {
-
-    const id = String(uploadId || '');
-
-    if (!id) {
-      return;
-    }
-
+  private removeLiveRequest(id: unknown): void {
+    const requestId = String(id || '');
+    if (!requestId) return;
     this.latestRealtimeChange += 1;
-
-    this.requestsSubject.next(
-      this.requestsSubject.value.filter((request) => request.id !== id)
-    );
+    this.requestsSubject.next(this.requestsSubject.value.filter((request) => request.id !== requestId));
   }
 
-
-  // ==================================================
-  // GET ALL LIVE PRINT REQUESTS
-  // ==================================================
-
-  getPrintRequests():
-
-    Observable<PrintRequestsResponse> {
-
-
-    return this.http
-
-      .get<PrintRequestsResponse>(
-
-        this.apiUrl
-
-      );
-
+  private findLocalRequest(requestId: string): PrintRequest | null {
+    return this.requestsSubject.value.find((request) => request.id === requestId || request.requestId === requestId) || null;
   }
 
-
-  // ==================================================
-  // GET SINGLE PRINT REQUEST
-  // ==================================================
-
-  getPrintRequestById(
-
-    requestId: string
-
-  ): Observable<PrintRequestResponse> {
-
-
-    return this.http
-
-      .get<PrintRequestResponse>(
-
-        `${this.apiUrl}/${requestId}`
-
-      );
-
+  private normalizeRequest(request: any, index = 0): PrintRequest {
+    const id = String(request?._id || request?.id || request?.requestId || '');
+    const createdAt = this.normalizeDate(request?.createdAt || request?.uploadedAt) || new Date().toISOString();
+    const status = this.normalizeStatus(request?.status);
+    const name = String(request?.originalFileName || request?.fileName || 'Document');
+    return {
+      _id: id, id, requestId: String(request?.requestId || id), sequenceNumber: Number(request?.sequenceNumber) || index + 1,
+      tokenNumber: Number(request?.tokenNumber) || index + 1,
+      tokenSubIndex: request?.tokenSubIndex != null ? Number(request.tokenSubIndex) : null,
+      centerId: String(request?.centerId?._id || request?.centerId?.id || request?.centerId || ''),
+      printCenterName: String(request?.printCenterName || request?.centerName || ''),
+      customerName: String(request?.customerName || 'Customer'), customerMobile: String(request?.customerMobile || request?.customerPhone || ''),
+      customerPhone: String(request?.customerPhone || request?.customerMobile || ''), originalFileName: name, fileName: name,
+      storedFileName: undefined, filePath: undefined, fileUrl: request?.fileUrl ? String(request.fileUrl) : undefined, fileData: null,
+      fileType: String(request?.fileType || request?.mimeType || this.extension(name)), mimeType: String(request?.mimeType || request?.fileType || 'application/octet-stream'),
+      fileSize: Number(request?.fileSize) || 0, copies: Number(request?.copies) || 1, colorMode: String(request?.colorMode || 'black-white'),
+      paperSize: String(request?.paperSize || 'A4'), printSide: String(request?.printSide || 'single'), instructions: String(request?.instructions || ''),
+      pages: Number(request?.pages) || 0, priority: this.normalizePriority(request?.priority), status,
+      printedBy: String(request?.printerName || request?.printedBy || ''), printTimeSeconds: Number(request?.printTimeSeconds) || 0,
+      uploadedAt: this.normalizeDate(request?.uploadedAt || createdAt) || createdAt, acceptedAt: this.normalizeDate(request?.acceptedAt),
+      createdAt, updatedAt: this.normalizeDate(request?.updatedAt || createdAt) || createdAt,
+      completedAt: this.normalizeDate(request?.completedAt), deleteAt: this.normalizeDate(request?.deleteAt),
+    };
   }
 
-
-  // ==================================================
-  // GET NORMALIZED SINGLE PRINT REQUEST
-  // ==================================================
-
-  getNormalizedPrintRequestById(
-
-    requestId: string
-
-  ): Observable<PrintRequest> {
-
-
-    return this.getPrintRequestById(
-
-      requestId
-
-    ).pipe(
-
-      map(
-
-        (
-          response:
-            PrintRequestResponse
-        ) =>
-
-          this.normalizeRequest(
-
-            response.request
-
-          )
-
-      )
-
-    );
-
+  private normalizeDate(value: unknown): string | null {
+    if (!value) return null;
+    const parsed = new Date(String(value));
+    return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
   }
 
-
-  // ==================================================
-  // UPDATE PRINT REQUEST STATUS
-  // ==================================================
-
-  updatePrintRequestStatus(
-
-    requestId: string,
-
-    status:
-      | 'new'
-      | 'pending'
-      | 'printing'
-      | 'completed'
-
-  ): Observable<PrintRequestResponse> {
-
-
-    return this.http
-
-      .patch<PrintRequestResponse>(
-
-        `${this.apiUrl}/${requestId}/status`,
-
-        {
-          status
-        }
-
-      );
-
+  private normalizeStatus(value: unknown): PrintRequestStatus {
+    const status = String(value || 'new').toLowerCase();
+    return ['new', 'pending', 'printing', 'completed', 'deleted', 'rejected', 'failed'].includes(status)
+      ? status as PrintRequestStatus : 'new';
   }
 
-
-  // ==================================================
-  // GET DOCUMENT URL
-  // ==================================================
-
-  getDocumentUrl(
-
-    requestId: string
-
-  ): string {
-
-
-    return (
-
-      `${this.apiUrl}/${requestId}/document`
-
-    );
-
+  private normalizePriority(value: unknown): Priority {
+    return ['normal', 'high', 'urgent'].includes(String(value)) ? value as Priority : 'normal';
   }
 
-
-  // ==================================================
-  // GET SECURE DOCUMENT
-  // ==================================================
-
-  getDocument(
-    requestId: string
-  ): Observable<Blob> {
-
-    return this.http.get(
-      this.getDocumentUrl(requestId),
-      { responseType: 'blob' }
-    );
-
-  }
-
-
-  // ==================================================
-  // DELETE PRINT REQUEST
-  // ==================================================
-
-  deletePrintRequest(
-    requestId: string
-  ): Observable<{ success: boolean; message: string }> {
-
-    return this.http.delete<{ success: boolean; message: string }>(
-      `${this.apiUrl}/${requestId}`
-    );
-
-  }
-
-
-  deletePrintRequests(
-    requestIds: string[]
-  ): Observable<unknown> {
-
-    return forkJoin(
-      requestIds.map((requestId) => this.deletePrintRequest(requestId))
-    );
-
-  }
-
-
-  // ==================================================
-  // FOR CENTER
-  // ==================================================
-
-  forCenter(
-
-    centerId: string
-
-  ): Observable<PrintRequest[]> {
-
-
-    return this.requests$
-
-      .pipe(
-
-        map(
-
-          (
-            requests:
-              PrintRequest[]
-          ) =>
-
-            requests.filter(
-
-              (
-                request:
-                  PrintRequest
-              ) =>
-
-                request.centerId ===
-
-                centerId
-
-            )
-
-        )
-
-      );
-
-  }
-
-
-  // ==================================================
-  // LIST FOR CENTER
-  // ==================================================
-
-  listForCenter(
-
-    centerId: string
-
-  ): PrintRequest[] {
-
-
-    return this.requestsSubject
-
-      .value
-
-      .filter(
-
-        (
-          request:
-            PrintRequest
-        ) =>
-
-          request.centerId ===
-
-          centerId
-
-      );
-
-  }
-
-
-  // ==================================================
-  // LEGACY CREATE
-  // ==================================================
-
-  async create(
-
-    centerId: string,
-
-    data: any
-
-  ): Promise<PrintRequest | null> {
-
-
-    console.warn(
-
-      'Legacy create() called:',
-
-      centerId,
-
-      data
-
-    );
-
-
-    return null;
-
-  }
-
-
-  // ==================================================
-  // ACCEPT REQUEST
-  // ==================================================
-
-  accept(
-
-    requestId: string
-
-  ): PrintRequest | null {
-
-
-    const request =
-
-      this.findLocalRequest(
-
-        requestId
-
-      );
-
-
-    if (!request) {
-
-      return null;
-
-    }
-
-
-    const updatedRequest:
-
-      PrintRequest = {
-
-        ...request,
-
-        status:
-          'pending',
-
-        acceptedAt:
-          new Date().toISOString()
-
-      };
-
-
-    this.replaceLocalRequest(
-
-      updatedRequest
-
-    );
-
-
-    this.updateStatusInBackground(
-
-      requestId,
-
-      'pending'
-
-    );
-
-
-    return updatedRequest;
-
-  }
-
-
-  // ==================================================
-  // MARK PRINTING
-  // ==================================================
-
-  markPrinting(
-
-    requestId: string
-
-  ): PrintRequest | null {
-
-
-    const request =
-
-      this.findLocalRequest(
-
-        requestId
-
-      );
-
-
-    if (!request) {
-
-      return null;
-
-    }
-
-
-    const updatedRequest:
-
-      PrintRequest = {
-
-        ...request,
-
-        status:
-          'printing'
-
-      };
-
-
-    this.replaceLocalRequest(
-
-      updatedRequest
-
-    );
-
-
-    this.updateStatusInBackground(
-
-      requestId,
-
-      'printing'
-
-    );
-
-
-    return updatedRequest;
-
-  }
-
-
-  // ==================================================
-  // RETURN TO PENDING
-  // ==================================================
-
-  returnToPending(
-
-    requestId: string
-
-  ): void {
-
-
-    const request =
-
-      this.findLocalRequest(
-
-        requestId
-
-      );
-
-
-    if (request) {
-
-
-      this.replaceLocalRequest({
-
-        ...request,
-
-        status:
-          'pending'
-
-      });
-
-    }
-
-
-    this.updateStatusInBackground(
-
-      requestId,
-
-      'pending'
-
-    );
-
-  }
-
-
-  // ==================================================
-  // COMPLETE REQUEST
-  // ==================================================
-
-  complete(
-
-    requestId: string
-
-  ): void {
-
-
-    const request =
-
-      this.findLocalRequest(
-
-        requestId
-
-      );
-
-
-    if (request) {
-
-
-      this.replaceLocalRequest({
-
-        ...request,
-
-        status:
-          'completed',
-
-        completedAt:
-          new Date().toISOString()
-
-      });
-
-    }
-
-
-    this.updateStatusInBackground(
-
-      requestId,
-
-      'completed'
-
-    );
-
-  }
-
-
-  // ==================================================
-  // UPDATE STATUS IN BACKGROUND
-  // ==================================================
-
-  private updateStatusInBackground(
-
-    requestId: string,
-
-    status:
-      | 'new'
-      | 'pending'
-      | 'printing'
-      | 'completed'
-
-  ): void {
-
-
-    this.updatePrintRequestStatus(
-
-      requestId,
-
-      status
-
-    )
-
-      .subscribe({
-
-
-        next: (
-
-          response:
-            PrintRequestResponse
-
-        ) => {
-
-
-          console.log(
-
-            'REQUEST STATUS UPDATED:',
-
-            requestId,
-
-            status
-
-          );
-
-
-          const updatedRequest =
-
-            this.normalizeRequest(
-
-              response.request
-
-            );
-
-
-          this.replaceLocalRequest(
-
-            updatedRequest
-
-          );
-
-        },
-
-
-        error: (
-
-          error: any
-
-        ) => {
-
-
-          console.error(
-
-            'STATUS UPDATE ERROR:',
-
-            error
-
-          );
-
-
-          this.refreshRequests();
-
-        }
-
-      });
-
-  }
-
-
-  // ==================================================
-  // REPLACE LOCAL REQUEST
-  // ==================================================
-
-  private replaceLocalRequest(
-
-    updatedRequest: PrintRequest
-
-  ): void {
-
-
-    const updatedRequestId =
-
-      this.getRequestId(
-
-        updatedRequest
-
-      );
-
-
-    const requests =
-
-      this.requestsSubject
-
-        .value
-
-        .map(
-
-          (
-            request:
-              PrintRequest
-          ) =>
-
-            this.getRequestId(
-
-              request
-
-            ) === updatedRequestId
-
-              ? updatedRequest
-
-              : request
-
-        );
-
-
-    this.requestsSubject.next(
-
-      requests
-
-    );
-
-  }
-
-
-  // ==================================================
-  // GET SAFE REQUEST ID
-  // ==================================================
-
-  private getRequestId(
-
-    request: PrintRequest
-
-  ): string {
-
-
-    const value =
-
-      request._id ||
-
-      request.id ||
-
-      request.requestId ||
-
-      '';
-
-
-    return String(
-
-      value
-
-    );
-
-  }
-
-
-  // ==================================================
-  // FIND LOCAL REQUEST
-  // ==================================================
-
-  private findLocalRequest(
-
-    requestId: string
-
-  ): PrintRequest | null {
-
-
-    return (
-
-      this.requestsSubject
-
-        .value
-
-        .find(
-
-          (
-            request:
-              PrintRequest
-          ) =>
-
-            this.getRequestId(
-
-              request
-
-            ) === requestId
-
-        ) ||
-
-      null
-
-    );
-
-  }
-
-
-  // ==================================================
-  // CLEANUP EXPIRED
-  // ==================================================
-
-  cleanupExpired(
-
-    refresh: boolean = true
-
-  ): number {
-
-
-    const now =
-
-      Date.now();
-
-
-    const currentRequests =
-
-      this.requestsSubject.value;
-
-
-    const activeRequests =
-
-      currentRequests.filter(
-
-        (
-          request:
-            PrintRequest
-        ) => {
-
-
-          if (
-
-            !request.deleteAt
-
-          ) {
-
-            return true;
-
-          }
-
-
-          const deleteTime =
-
-            new Date(
-
-              request.deleteAt
-
-            ).getTime();
-
-
-          return (
-
-            deleteTime > now
-
-          );
-
-        }
-
-      );
-
-
-    const removed =
-
-      currentRequests.length -
-
-      activeRequests.length;
-
-
-    if (
-
-      removed > 0
-
-    ) {
-
-
-      this.requestsSubject.next(
-
-        activeRequests
-
-      );
-
-    }
-
-
-    if (refresh) {
-
-      this.refreshRequests();
-
-    }
-
-
-    return removed;
-
-  }
-
-
-  // ==================================================
-  // REMOVE PENDING FOR CENTER
-  // ==================================================
-
-  removePendingForCenter(
-
-    centerId: string
-
-  ): void {
-
-
-    const requests =
-
-      this.requestsSubject
-
-        .value
-
-        .filter(
-
-          (
-            request:
-              PrintRequest
-          ) =>
-
-            !(
-
-              request.centerId ===
-              centerId &&
-
-              (
-
-                request.status ===
-                'pending' ||
-
-                request.status ===
-                'printing'
-
-              )
-
-            )
-
-        );
-
-
-    this.requestsSubject.next(
-
-      requests
-
-    );
-
-  }
-
-
-  // ==================================================
-  // REMOVE COMPLETED FOR CENTER
-  // ==================================================
-
-  removeCompletedForCenter(
-
-    centerId: string
-
-  ): void {
-
-
-    const requests =
-
-      this.requestsSubject
-
-        .value
-
-        .filter(
-
-          (
-            request:
-              PrintRequest
-          ) =>
-
-            !(
-
-              request.centerId ===
-              centerId &&
-
-              request.status ===
-                'completed'
-
-            )
-
-        );
-
-
-    this.requestsSubject.next(
-
-      requests
-
-    );
-
-  }
-
+  private extension(name: string): string { return name.split('.').pop()?.toLowerCase() || 'document'; }
 }

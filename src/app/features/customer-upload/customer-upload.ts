@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { HttpClient, HttpEvent, HttpEventType, HttpHeaders, HttpRequest, HttpResponse } from '@angular/common/http';
-import { Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { Component, ElementRef, HostListener, NgZone, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { timeout } from 'rxjs';
@@ -38,7 +38,12 @@ export class CustomerUpload implements OnInit, OnDestroy {
   private readonly maxBatchSize = 100 * 1024 * 1024;
   private readonly maxFiles = 10;
   private readonly uploadInactivityTimeout = 180_000;
-  private readonly allowedExtensions = new Set(['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png', 'zip']);
+  private readonly allowedExtensions = new Set(['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png']);
+
+  // Smooth progress animation
+  private smoothProgressTimer?: ReturnType<typeof setInterval>;
+  private targetProgress = 0;
+  displayProgress = 0;
 
   @ViewChild('fileInput') private fileInput?: ElementRef<HTMLInputElement>;
 
@@ -56,13 +61,19 @@ export class CustomerUpload implements OnInit, OnDestroy {
   instructions = '';
   uploading = false;
   uploadProgress = 0;
+  processingOnServer = false;
   currentFileName = '';
   retryMessage = '';
   networkOffline = typeof navigator !== 'undefined' && !navigator.onLine;
   successMessage = '';
   errorMessage = '';
+  uploadDone = false;
 
-  constructor(private readonly route: ActivatedRoute, private readonly http: HttpClient) {}
+  constructor(
+    private readonly route: ActivatedRoute,
+    private readonly http: HttpClient,
+    private readonly zone: NgZone,
+  ) {}
 
   ngOnInit(): void {
     const centerCode = this.route.snapshot.paramMap.get('centerCode');
@@ -71,15 +82,13 @@ export class CustomerUpload implements OnInit, OnDestroy {
       this.centerError = 'Print center code is missing.';
       return;
     }
-
     this.centerCode = centerCode;
     this.qrToken = this.route.snapshot.queryParamMap.get('qr')?.trim() || '';
     this.loadPrintCenter();
   }
 
   ngOnDestroy(): void {
-    // HttpClient cancels subscriptions when this component is destroyed; no
-    // shared upload state is retained between customer browser sessions.
+    this.stopSmoothProgress();
   }
 
   @HostListener('window:offline')
@@ -100,7 +109,6 @@ export class CustomerUpload implements OnInit, OnDestroy {
       this.centerError = 'This link is incomplete. Please scan the QR code displayed by the print center.';
       return;
     }
-
     this.loadingCenter = true;
     this.centerError = '';
     const url = `${this.apiUrl}/public/centers/${encodeURIComponent(this.centerCode)}?qr=${encodeURIComponent(this.qrToken)}`;
@@ -111,7 +119,6 @@ export class CustomerUpload implements OnInit, OnDestroy {
           this.centerError = response.message || 'Print center not found.';
           return;
         }
-
         this.center = {
           printCenterName: String(response.center.printCenterName || 'Scan2Print Center'),
           address: String(response.center.address || ''),
@@ -135,34 +142,18 @@ export class CustomerUpload implements OnInit, OnDestroy {
     const input = event.target as HTMLInputElement | null;
     const files = Array.from(input?.files || []);
     if (!input || !files.length) return;
-
     const invalid = files.find((file) => !this.isSupportedFile(file));
-    if (invalid) {
-      this.rejectFiles(`Unsupported file type: ${invalid.name}. Please select PDF, DOC, DOCX, JPG, JPEG, PNG, or ZIP files.`);
-      return;
-    }
-    if (files.some((file) => file.size === 0)) {
-      this.rejectFiles('Empty files cannot be uploaded.');
-      return;
-    }
-    if (files.some((file) => file.size > this.maxFileSize)) {
-      this.rejectFiles('Each file must be 25 MB or less.');
-      return;
-    }
-    if (files.length > this.maxFiles) {
-      this.rejectFiles(`Please select no more than ${this.maxFiles} files at once.`);
-      return;
-    }
-    if (files.reduce((total, file) => total + file.size, 0) > this.maxBatchSize) {
-      this.rejectFiles('The selected files total more than 100 MB. Please upload a smaller batch.');
-      return;
-    }
-
+    if (invalid) { this.rejectFiles(`Unsupported file type: ${invalid.name}. Please select PDF, DOC/DOCX, PPT/PPTX, XLS/XLSX, JPG, or PNG files.`); return; }
+    if (files.some((file) => file.size === 0)) { this.rejectFiles('Empty files cannot be uploaded.'); return; }
+    if (files.some((file) => file.size > this.maxFileSize)) { this.rejectFiles('Each file must be 25 MB or less.'); return; }
+    if (files.length > this.maxFiles) { this.rejectFiles(`Please select no more than ${this.maxFiles} files at once.`); return; }
+    if (files.reduce((total, file) => total + file.size, 0) > this.maxBatchSize) { this.rejectFiles('The selected files total more than 100 MB. Please upload a smaller batch.'); return; }
     this.selectedFiles = files;
     this.selectedFile = files[0];
     this.successMessage = '';
     this.errorMessage = '';
     this.retryMessage = '';
+    this.uploadDone = false;
   }
 
   removeFile(): void {
@@ -171,67 +162,102 @@ export class CustomerUpload implements OnInit, OnDestroy {
     this.successMessage = '';
     this.errorMessage = '';
     this.retryMessage = '';
+    this.uploadDone = false;
     if (this.fileInput) this.fileInput.nativeElement.value = '';
   }
+
+  // ── Smooth progress helpers ─────────────────────────────────────────────
+
+  private startSmoothProgress(): void {
+    this.displayProgress = 0;
+    this.targetProgress = 0;
+    this.stopSmoothProgress();
+    this.smoothProgressTimer = setInterval(() => {
+      this.zone.run(() => {
+        if (this.displayProgress < this.targetProgress) {
+          const step = Math.max(1, Math.ceil((this.targetProgress - this.displayProgress) / 5));
+          this.displayProgress = Math.min(this.targetProgress, this.displayProgress + step);
+        } else if (this.processingOnServer && this.displayProgress < 98) {
+          this.displayProgress += 0.4;
+          if (this.displayProgress > 98) this.displayProgress = 98;
+        }
+      });
+    }, 50);
+  }
+
+  private stopSmoothProgress(): void {
+    if (this.smoothProgressTimer !== undefined) {
+      clearInterval(this.smoothProgressTimer);
+      this.smoothProgressTimer = undefined;
+    }
+  }
+
+  private setRealProgress(percent: number): void {
+    this.targetProgress = percent;
+    this.uploadProgress = percent;
+    if (percent >= 100) {
+      this.processingOnServer = true;
+    }
+  }
+
+  // ── Upload ──────────────────────────────────────────────────────────────
+  // ALL files are sent in ONE HTTP request so the backend assigns them
+  // a single shared token number (e.g. Token 3) and distinguishes the
+  // individual files as sub-indices (3.1, 3.2 …) instead of giving each
+  // file a separate, confusing token.
 
   async sendDocument(): Promise<void> {
     const center = this.center;
     const files = this.selectedFiles.length ? [...this.selectedFiles] : this.selectedFile ? [this.selectedFile] : [];
-
-    if (!center) {
-      this.errorMessage = 'Print center information is unavailable.';
-      return;
-    }
-    if (!files.length) {
-      this.errorMessage = 'Please select at least one document or image.';
-      return;
-    }
-    if (this.copies < 1 || this.copies > 100) {
-      this.errorMessage = 'Copies must be between 1 and 100.';
-      return;
-    }
-    if (this.networkOffline) {
-      this.errorMessage = 'Internet connection lost. Reconnect and try again.';
-      return;
-    }
+    if (!center) { this.errorMessage = 'Print center information is unavailable.'; return; }
+    if (!files.length) { this.errorMessage = 'Please select at least one document or image.'; return; }
+    if (this.copies < 1 || this.copies > 100) { this.errorMessage = 'Copies must be between 1 and 100.'; return; }
 
     this.uploading = true;
     this.uploadProgress = 0;
+    this.displayProgress = 0;
+    this.processingOnServer = false;
     this.successMessage = '';
     this.errorMessage = '';
     this.retryMessage = '';
-    let completed = 0;
+    this.uploadDone = false;
+    this.currentFileName = files.length === 1 ? files[0].name : `${files.length} files`;
+
+    this.startSmoothProgress();
 
     try {
-      for (const [index, file] of files.entries()) {
-        this.currentFileName = file.name;
-        await this.sendFileWithRetry(file, center, this.createIdempotencyKey(), index, files.length);
-        completed += 1;
-        this.uploadProgress = Math.round((completed / files.length) * 100);
-      }
+      // Send ALL files together in one request → one shared token number
+      await this.sendBatchWithRetry(files, center, this.createIdempotencyKey());
+
+      // Brief moment to let displayProgress reach 100
+      this.targetProgress = 100;
+      await this.delay(400);
+      this.stopSmoothProgress();
+      this.displayProgress = 100;
+
       this.successMessage = files.length === 1
         ? 'File sent to the print center successfully.'
         : `${files.length} files sent to the print center successfully.`;
+      this.uploadDone = true;
       this.resetUploadForm();
     } catch (error: any) {
-      const delivered = completed ? `${completed} file${completed === 1 ? '' : 's'} sent. ` : '';
-      this.errorMessage = delivered + this.describeUploadError(error);
+      this.stopSmoothProgress();
+      this.errorMessage = this.describeUploadError(error);
     } finally {
       this.uploading = false;
+      this.processingOnServer = false;
       this.currentFileName = '';
       this.retryMessage = '';
     }
   }
 
-  private async sendFileWithRetry(file: File, center: PublicPrintCenter, idempotencyKey: string, index: number, total: number): Promise<UploadResponse> {
+  private async sendBatchWithRetry(files: File[], center: PublicPrintCenter, idempotencyKey: string): Promise<UploadResponse> {
     const maximumAttempts = 3;
     let lastError: unknown;
-
     for (let attempt = 1; attempt <= maximumAttempts; attempt += 1) {
       try {
-        if (this.networkOffline) await this.waitForConnection();
-        this.retryMessage = attempt > 1 ? `Retrying ${file.name} (${attempt}/${maximumAttempts})…` : '';
-        return await this.uploadFile(file, center, idempotencyKey, index, total);
+        this.retryMessage = attempt > 1 ? `Retrying (attempt ${attempt}/${maximumAttempts})…` : '';
+        return await this.uploadBatch(files, center, idempotencyKey);
       } catch (error) {
         lastError = error;
         if (!this.isRetryable(error) || attempt === maximumAttempts) break;
@@ -239,13 +265,20 @@ export class CustomerUpload implements OnInit, OnDestroy {
         await this.delay(1_000 * attempt);
       }
     }
-
     throw lastError;
   }
 
-  private uploadFile(file: File, center: PublicPrintCenter, idempotencyKey: string, index: number, total: number): Promise<UploadResponse> {
+  // Sends all selected files in a single multipart request.
+  // The backend sees req.files['documents'] as an array, assigns one
+  // tokenNumber to the whole batch, and returns one receipt per file.
+  private uploadBatch(files: File[], center: PublicPrintCenter, idempotencyKey: string): Promise<UploadResponse> {
     const formData = new FormData();
-    formData.append('document', file, file.name);
+
+    // Use 'documents' field (array) so the backend treats them as a batch
+    for (const file of files) {
+      formData.append('documents', file, file.name);
+    }
+
     formData.append('centerCode', center.centerCode);
     formData.append('copies', String(this.copies));
     formData.append('colorMode', this.colorMode);
@@ -263,30 +296,13 @@ export class CustomerUpload implements OnInit, OnDestroy {
       this.http.request<UploadResponse>(request).pipe(timeout({ each: this.uploadInactivityTimeout })).subscribe({
         next: (event: HttpEvent<UploadResponse>) => {
           if (event.type === HttpEventType.UploadProgress && event.total) {
-            const withinFile = event.loaded / event.total;
-            this.uploadProgress = Math.min(99, Math.round(((index + withinFile) / total) * 100));
+            const pct = Math.min(99, Math.round((event.loaded / event.total) * 100));
+            this.zone.run(() => this.setRealProgress(pct));
           }
-          if (event instanceof HttpResponse) resolve(event.body || { success: true, message: 'File uploaded.' });
+          if (event instanceof HttpResponse) resolve(event.body || { success: true, message: 'Files uploaded.' });
         },
         error: reject,
       });
-    });
-  }
-
-  private waitForConnection(): Promise<void> {
-    if (!this.networkOffline) return Promise.resolve();
-    return new Promise((resolve, reject) => {
-      const timeoutId = window.setTimeout(() => {
-        window.removeEventListener('online', onOnline);
-        reject(new Error('CONNECTION_TIMEOUT'));
-      }, 30_000);
-      const onOnline = () => {
-        window.clearTimeout(timeoutId);
-        this.networkOffline = false;
-        window.removeEventListener('online', onOnline);
-        resolve();
-      };
-      window.addEventListener('online', onOnline, { once: true });
     });
   }
 
@@ -308,8 +324,7 @@ export class CustomerUpload implements OnInit, OnDestroy {
   private createIdempotencyKey(): string {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
     if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-      const bytes = new Uint8Array(16);
-      crypto.getRandomValues(bytes);
+      const bytes = new Uint8Array(16); crypto.getRandomValues(bytes);
       return `upload-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
     }
     return `upload-${Date.now()}-${Math.random().toString(36).slice(2, 14)}-${Math.random().toString(36).slice(2, 14)}`;
@@ -347,5 +362,11 @@ export class CustomerUpload implements OnInit, OnDestroy {
     if (size < 1024) return `${size} B`;
     if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
     return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  sendAnother(): void {
+    this.uploadDone = false;
+    this.successMessage = '';
+    this.errorMessage = '';
   }
 }

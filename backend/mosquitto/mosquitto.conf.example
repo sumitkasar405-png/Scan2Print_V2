@@ -1,0 +1,36 @@
+# Scan2Print — Mosquitto configuration (dynamic auth, one-time setup)
+#
+# Copy to /etc/mosquitto/conf.d/scan2print.conf and fill in the paths
+# below, then restart Mosquitto. This is a ONE-TIME setup for the whole
+# platform — after this, every new shop that signs up gets its own working
+# printer connection automatically, with zero admin/SSH steps per shop.
+# See ../mosquitto/README.md for the full walkthrough.
+
+listener 8883
+protocol mqtt
+cafile   /etc/letsencrypt/live/YOUR_DOMAIN/chain.pem
+certfile /etc/letsencrypt/live/YOUR_DOMAIN/cert.pem
+keyfile  /etc/letsencrypt/live/YOUR_DOMAIN/privkey.pem
+
+allow_anonymous false
+
+# ---- mosquitto-go-auth plugin: validates every connect/publish/subscribe
+# ---- by calling back into the Scan2Print backend over HTTP, in real time.
+# ---- No password file, no ACL file, nothing to edit per shop, ever.
+plugin /usr/lib/mosquitto-go-auth.so
+
+auth_opt_backends http
+auth_opt_http_host YOUR_BACKEND_HOST      # e.g. api.yourdomain.com
+auth_opt_http_port 443
+auth_opt_http_getuser_uri  /api/mqtt/auth?secret=YOUR_MQTT_HTTP_PLUGIN_SECRET
+auth_opt_http_aclcheck_uri /api/mqtt/acl?secret=YOUR_MQTT_HTTP_PLUGIN_SECRET
+auth_opt_http_response_mode status
+auth_opt_http_with_tls true
+
+persistence true
+persistence_location /var/lib/mosquitto/
+
+log_dest file /var/log/mosquitto/scan2print.log
+log_type error
+log_type warning
+log_type notice

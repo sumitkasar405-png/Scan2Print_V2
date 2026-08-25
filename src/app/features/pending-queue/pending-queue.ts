@@ -1,7 +1,8 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
+import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { Subscription } from 'rxjs';
 import { PrintRequest } from '../../core/models/print-request.model';
 import { AuthService } from '../../core/services/auth.service';
@@ -39,6 +40,13 @@ export class PendingQueue implements OnInit, OnDestroy {
   private subscription = new Subscription();
   private waitingTimer?: ReturnType<typeof setInterval>;
 
+  // ================= PDF VIEWER STATE (Secure In-App Modal) =================
+  viewerOpen = false;
+  viewerLoading = false;
+  viewerFileName = '';
+  viewerUrl: SafeResourceUrl | null = null;
+  private viewerBlobUrl: string | null = null;
+
   constructor(
     private readonly router: Router,
     private readonly auth: AuthService,
@@ -46,6 +54,8 @@ export class PendingQueue implements OnInit, OnDestroy {
     private readonly printer: PrinterService,
     private readonly notifications: NotificationService,
     private readonly settings: SettingsService,
+    private readonly sanitizer: DomSanitizer,
+    private readonly cdr: ChangeDetectorRef,
   ) {}
 
   ngOnInit(): void {
@@ -56,7 +66,7 @@ export class PendingQueue implements OnInit, OnDestroy {
     this.waitingTimer = setInterval(() => this.calculateStatistics(), 30_000);
   }
 
-  ngOnDestroy(): void { this.subscription.unsubscribe(); if (this.waitingTimer) clearInterval(this.waitingTimer); }
+  ngOnDestroy(): void { this.revokeViewerBlob(); this.subscription.unsubscribe(); if (this.waitingTimer) clearInterval(this.waitingTimer); }
 
   toggleSidebar(): void { this.sidebarOpen = !this.sidebarOpen; }
 
@@ -105,23 +115,55 @@ export class PendingQueue implements OnInit, OnDestroy {
   refresh(): void { this.requests.cleanupExpired(); this.notifications.info('Pending queue refreshed.'); }
   showNotifications(): void { this.notifications.info('Print progress and queue changes appear as toast notifications.'); }
 
+  // ================= VIEW DOCUMENT (Secure In-App Modal) =================
+  // Opens the document inside an in-app viewer instead of a real browser
+  // tab, so the native PDF toolbar (Save / Download / Print) is hidden.
   viewRequest(request: PrintRequest): void {
-    const preview = window.open('', '_blank');
-    if (!preview) {
-      this.notifications.error('Your browser blocked the document preview. Allow pop-ups and try again.');
-      return;
-    }
+    if (!request.id) { this.notifications.error('Invalid print request'); return; }
+
+    this.viewerOpen = true;
+    this.viewerLoading = true;
+    this.viewerFileName = request.fileName || 'Document';
+    this.viewerUrl = null;
+    this.cdr.detectChanges();
+
+    this.revokeViewerBlob();
+
     this.requests.getDocument(request.id).subscribe({
       next: (fileBlob) => {
-        const url = URL.createObjectURL(fileBlob);
-        preview.location.href = url;
-        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        const pdfBlob = new Blob([fileBlob], { type: 'application/pdf' });
+        const blobUrl = URL.createObjectURL(pdfBlob);
+        this.viewerBlobUrl = blobUrl;
+
+        // #toolbar=0 hides Save / Print / Download in Chrome & Edge
+        this.viewerUrl = this.sanitizer.bypassSecurityTrustResourceUrl(
+          blobUrl + '#toolbar=0&navpanes=0&scrollbar=1',
+        );
+        this.viewerLoading = false;
+        this.cdr.detectChanges();
       },
       error: () => {
-        preview.close();
+        this.viewerLoading = false;
+        this.viewerOpen = false;
         this.notifications.error('The document is no longer available for preview.');
+        this.cdr.detectChanges();
       },
     });
+  }
+
+  closeViewer(): void {
+    this.viewerOpen = false;
+    this.viewerUrl = null;
+    this.viewerFileName = '';
+    this.viewerLoading = false;
+    this.revokeViewerBlob();
+  }
+
+  private revokeViewerBlob(): void {
+    if (this.viewerBlobUrl) {
+      URL.revokeObjectURL(this.viewerBlobUrl);
+      this.viewerBlobUrl = null;
+    }
   }
 
   toggleMoreMenu(requestId: string): void {
@@ -155,12 +197,15 @@ export class PendingQueue implements OnInit, OnDestroy {
   async printRequest(request: PrintRequest): Promise<void> {
     const centerId = this.auth.activeCenterId;
     if (!centerId) return;
+    // Sends the job straight to the detected OS printer via the backend
+    // (real printer connection) — no browser print dialog and no
+    // "Save as PDF" option.
     await this.printer.startPrint(centerId, request);
   }
 
   exportQueue(): void {
-    const csv = ['Sequence,Request ID,Customer,Document,Priority', ...this.filteredRequests.map((request) =>
-      [request.sequenceNumber, request.id, request.customerName, request.fileName, request.priority].map((value) => `"${value}"`).join(','),
+    const csv = ['Token,Sub,Sequence,Request ID,Customer,Document,Priority', ...this.filteredRequests.map((request) =>
+      [request.tokenNumber, request.tokenSubIndex ?? '', request.sequenceNumber, request.id, request.customerName, request.fileName, request.priority].map((value) => `"${value}"`).join(','),
     )].join('\n');
     const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = 'scan2print-pending-queue.csv'; link.click(); URL.revokeObjectURL(link.href);
   }

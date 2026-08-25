@@ -30,25 +30,6 @@ import {
 } from '../../core/services/notification.service';
 
 
-interface CurrentUser {
-
-  id: string;
-
-  fullName: string;
-
-  username: string;
-
-  email: string;
-
-  mobile: string;
-
-  printCenterName: string;
-
-  address: string;
-
-}
-
-
 @Component({
   selector: 'app-sidebar',
 
@@ -114,7 +95,29 @@ export class Sidebar
 
   ngOnInit(): void {
 
-    this.loadCurrentUser();
+    this.subscription.add(
+
+      this.auth.activeCenter$
+
+        .subscribe((center) => {
+
+          this.centerName =
+            center?.centerName ||
+            'Print Center';
+
+          this.centerId =
+            center?.id ||
+            '';
+
+          this.activeCenterId =
+            center?.id ||
+            null;
+
+          this.updateBadges();
+
+        })
+
+    );
 
 
     this.subscription.add(
@@ -137,82 +140,6 @@ export class Sidebar
   ngOnDestroy(): void {
 
     this.subscription.unsubscribe();
-
-  }
-
-
-  // ================= LOAD CURRENT USER =================
-
-  private loadCurrentUser(): void {
-
-    const userData =
-      localStorage.getItem(
-        'currentUser'
-      );
-
-
-    if (!userData) {
-
-      this.centerName =
-        'Print Center';
-
-      this.centerId = '';
-
-      this.activeCenterId =
-        null;
-
-      return;
-
-    }
-
-
-    try {
-
-      const user:
-        CurrentUser =
-        JSON.parse(userData);
-
-
-      this.centerName =
-
-        user.printCenterName ||
-
-        'Print Center';
-
-
-      this.centerId =
-
-        user.id ||
-
-        '';
-
-
-      this.activeCenterId =
-
-        user.id ||
-
-        null;
-
-
-      this.updateBadges();
-
-    } catch (error) {
-
-      console.error(
-        'Invalid current user data:',
-        error
-      );
-
-
-      this.centerName =
-        'Print Center';
-
-      this.centerId = '';
-
-      this.activeCenterId =
-        null;
-
-    }
 
   }
 

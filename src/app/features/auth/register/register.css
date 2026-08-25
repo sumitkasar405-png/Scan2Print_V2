@@ -692,3 +692,184 @@
   object-fit: cover;
   display: block;
 }
+/* ===== BUG 6 FIX: API-level registration error ===== */
+/* Previously registerError reused .terms-error which gave it wrong
+   position and styling. This class shows it as a prominent red banner
+   between the terms checkbox and the submit button. */
+.api-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  margin-top: 8px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: 8px;
+  color: #dc2626;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.api-error i {
+  flex-shrink: 0;
+  font-size: 1rem;
+}
+/* ===== BUG 6 FIX: API-level registration error ===== */
+/* Previously registerError reused .terms-error which gave it wrong
+   position and styling. This class shows it as a prominent red banner
+   between the terms checkbox and the submit button. */
+.api-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  margin-top: 8px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: 8px;
+  color: #dc2626;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.api-error i {
+  flex-shrink: 0;
+  font-size: 1rem;
+}
+
+
+/* ================= WELCOME SCREEN ================= */
+/* Shown in place of the register form after a successful registration —
+   Print Center details + QR code preview + Login button. */
+
+.welcome-screen {
+  text-align: center;
+  padding: 10px 0 5px;
+}
+
+.welcome-icon {
+  width: 60px;
+  height: 60px;
+  margin: 0 auto 14px;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  background: #e6f8ee;
+  color: #12b76a;
+
+  border-radius: 50%;
+  font-size: 30px;
+}
+
+.welcome-screen h1 {
+  margin: 0 0 7px;
+  color: #0d1d42;
+  font-size: 26px;
+}
+
+.welcome-subtext {
+  margin: 0 0 22px;
+  color: #77829a;
+  font-size: 14px;
+}
+
+.center-details {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  text-align: left;
+
+  padding: 18px 20px;
+  margin-bottom: 20px;
+
+  background: #f5f8fd;
+  border: 1px solid #e1e6ee;
+  border-radius: 14px;
+}
+
+.center-detail-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.center-detail-row > i {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  background: #e8f1ff;
+  color: #0868f7;
+
+  border-radius: 9px;
+  font-size: 14px;
+}
+
+.center-detail-row .label {
+  display: block;
+  color: #77829a;
+  font-size: 12px;
+}
+
+.center-detail-row .value {
+  display: block;
+  color: #142445;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.qr-preview {
+  margin-bottom: 22px;
+}
+
+.qr-preview img {
+  width: 170px;
+  height: 170px;
+  object-fit: contain;
+
+  padding: 10px;
+
+  background: white;
+  border: 1px solid #e1e6ee;
+  border-radius: 14px;
+}
+
+.qr-preview p {
+  max-width: 320px;
+  margin: 12px auto 0;
+
+  color: #77829a;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.download-qr-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+
+  margin-top: 14px;
+  padding: 9px 18px;
+
+  background: white;
+  border: 1px solid #d7dfeb;
+  border-radius: 8px;
+
+  color: #0868f7;
+  font-size: 13px;
+  font-weight: 600;
+
+  cursor: pointer;
+  transition: 0.2s;
+}
+
+.download-qr-btn:hover {
+  background: #f0f6ff;
+}

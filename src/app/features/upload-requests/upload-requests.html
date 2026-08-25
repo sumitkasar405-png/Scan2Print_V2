@@ -69,7 +69,6 @@
       {{ successMessage }}
     </span>
 
-
     <button
       type="button"
       class="message-close"
@@ -91,7 +90,6 @@
     <span>
       {{ errorMessage }}
     </span>
-
 
     <button
       type="button"
@@ -177,7 +175,6 @@
     "
   >
 
-
     <article
       class="request-card"
       *ngFor="
@@ -186,40 +183,32 @@
       "
     >
 
-
       <!-- ================= FILE HEADER ================= -->
 
       <div class="request-header">
 
         <div class="file-icon">
-
           FILE
-
         </div>
-
 
         <div class="file-heading">
 
           <h3>
-
             {{ getFileName(request) }}
-
           </h3>
 
-
           <p>
-
             {{ getFileSize(request) }}
-
           </p>
 
         </div>
 
+        <span class="new-badge" *ngIf="request.tokenNumber" style="margin-right: 6px;">
+          Token {{ request.tokenNumber }}{{ request.tokenSubIndex ? '.' + request.tokenSubIndex : '' }}
+        </span>
 
         <span class="new-badge">
-
           NEW
-
         </span>
 
       </div>
@@ -232,9 +221,7 @@
         *ngIf="request.customerName"
       >
 
-        <span>
-          Customer
-        </span>
+        <span>Customer</span>
 
         <strong>
           {{ request.customerName }}
@@ -247,66 +234,25 @@
 
       <div class="request-details">
 
-
         <div class="detail-item">
-
-          <span>
-            Copies
-          </span>
-
-          <strong>
-
-            {{ request.copies || 1 }}
-
-          </strong>
-
+          <span>Copies</span>
+          <strong>{{ request.copies || 1 }}</strong>
         </div>
 
-
         <div class="detail-item">
-
-          <span>
-            Color Mode
-          </span>
-
-          <strong>
-
-            {{ getColorMode(request) }}
-
-          </strong>
-
+          <span>Color Mode</span>
+          <strong>{{ getColorMode(request) }}</strong>
         </div>
 
-
         <div class="detail-item">
-
-          <span>
-            Paper Size
-          </span>
-
-          <strong>
-
-            {{ request.paperSize || 'A4' }}
-
-          </strong>
-
+          <span>Paper Size</span>
+          <strong>{{ request.paperSize || 'A4' }}</strong>
         </div>
 
-
         <div class="detail-item">
-
-          <span>
-            Print Side
-          </span>
-
-          <strong>
-
-            {{ getPrintSide(request) }}
-
-          </strong>
-
+          <span>Print Side</span>
+          <strong>{{ getPrintSide(request) }}</strong>
         </div>
-
 
       </div>
 
@@ -318,18 +264,9 @@
         *ngIf="request.instructions"
       >
 
-        <span>
+        <span>Printing Instructions</span>
 
-          Printing Instructions
-
-        </span>
-
-
-        <p>
-
-          {{ request.instructions }}
-
-        </p>
+        <p>{{ request.instructions }}</p>
 
       </div>
 
@@ -337,11 +274,7 @@
       <!-- ================= CREATED DATE ================= -->
 
       <p class="request-date">
-
-        Received:
-
-        {{ getRequestTime(request) }}
-
+        Received: {{ getRequestTime(request) }}
       </p>
 
 
@@ -349,18 +282,14 @@
 
       <div class="request-actions">
 
-
         <button
           type="button"
           class="view-button"
           [disabled]="isProcessing(request)"
           (click)="viewDocument(request)"
         >
-
           View Document
-
         </button>
-
 
         <button
           type="button"
@@ -368,34 +297,103 @@
           [disabled]="isProcessing(request)"
           (click)="acceptRequest(request)"
         >
-
-
-          <span
-            *ngIf="!isProcessing(request)"
-          >
-
-            Accept Request
-
-          </span>
-
-
-          <span
-            *ngIf="isProcessing(request)"
-          >
-
-            Accepting...
-
-          </span>
-
-
+          <span *ngIf="!isProcessing(request)">Accept Request</span>
+          <span *ngIf="isProcessing(request)">Accepting...</span>
         </button>
 
+        <button
+          type="button"
+          class="accept-button"
+          [disabled]="isProcessing(request)"
+          (click)="printRequest(request)"
+        >
+          Print
+        </button>
+
+        <button
+          type="button"
+          class="view-button"
+          [disabled]="isProcessing(request)"
+          (click)="rejectRequest(request)"
+        >
+          Reject
+        </button>
+
+        <button
+          type="button"
+          class="view-button delete-button"
+          [disabled]="isProcessing(request)"
+          (click)="deleteRequest(request)"
+        >
+          Delete
+        </button>
 
       </div>
 
-
     </article>
 
+  </div>
+
+
+  <!-- ================= SECURE PDF VIEWER MODAL ================= -->
+
+  <div
+    class="viewer-overlay"
+    *ngIf="viewerOpen"
+    (click)="closeViewer()"
+  >
+
+    <div
+      class="viewer-modal"
+      (click)="$event.stopPropagation()"
+    >
+
+      <!-- Modal Header -->
+      <div class="viewer-header">
+
+        <div class="viewer-title">
+
+          <div class="viewer-file-icon">PDF</div>
+
+          <span class="viewer-filename">
+            {{ viewerFileName }}
+          </span>
+
+        </div>
+
+        <button
+          type="button"
+          class="viewer-close-btn"
+          (click)="closeViewer()"
+          title="Close"
+        >
+          ✕
+        </button>
+
+      </div>
+
+      <!-- Loading Spinner -->
+      <div
+        class="viewer-loading"
+        *ngIf="viewerLoading"
+      >
+        <div class="viewer-spinner"></div>
+        <p>Loading document...</p>
+      </div>
+
+      <!-- PDF Iframe -->
+      <div
+        class="viewer-body"
+        *ngIf="!viewerLoading && viewerUrl"
+      >
+        <iframe
+          [src]="viewerUrl"
+          class="viewer-iframe"
+          frameborder="0"
+        ></iframe>
+      </div>
+
+    </div>
 
   </div>
 

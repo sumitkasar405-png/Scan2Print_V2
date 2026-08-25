@@ -7,7 +7,7 @@ import { PrintRequest } from '../../core/models/print-request.model';
 import { PrinterState } from '../../core/models/printer.model';
 import { AuthService } from '../../core/services/auth.service';
 import { NotificationService } from '../../core/services/notification.service';
-import { PrinterService } from '../../core/services/printer.service';
+import { AgentCredentials, PrinterService } from '../../core/services/printer.service';
 import { PrintRequestService } from '../../core/services/print-request.service';
 
 @Component({
@@ -24,6 +24,8 @@ export class PrinterStatus implements OnInit, OnDestroy {
   estimatedTimeLeft = 0;
   centerName = 'Print Center';
   searchText = '';
+  agentCredentials: AgentCredentials | null = null;
+  generatingAgentCredentials = false;
   private centerId = '';
   private requests: PrintRequest[] = [];
   private subscription = new Subscription();
@@ -62,10 +64,42 @@ export class PrinterStatus implements OnInit, OnDestroy {
 
   refreshStatus(): void { this.printerService.refresh(this.centerId); }
   addPrinter(): void { this.printerService.connectDemoPrinter(this.centerId); }
+
+  // Self-service Print Agent setup — one click, no admin/SSH needed. Shows
+  // the credentials once and offers a ready-to-use .env download.
+  async setUpRealPrinter(): Promise<void> {
+    this.generatingAgentCredentials = true;
+    this.agentCredentials = await this.printerService.generateAgentCredentials();
+    this.generatingAgentCredentials = false;
+  }
+
+  downloadAgentConfig(): void {
+    if (!this.agentCredentials) return;
+    const c = this.agentCredentials;
+    const envContent = [
+      `API_BASE_URL=${c.apiBaseUrl}`,
+      `MQTT_URL=${c.mqttUrl}`,
+      `MQTT_USERNAME=${c.mqttUsername}`,
+      `MQTT_PASSWORD=${c.mqttPassword}`,
+      `CENTER_ID=${c.centerId}`,
+      `SHOP_EMAIL=${this.auth.currentCenter?.email || ''}`,
+      `SHOP_PASSWORD=`,
+      `PRINTER_SCAN_INTERVAL_MS=30000`,
+      '',
+    ].join('\n');
+    const blob = new Blob([envContent], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = '.env';
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   async printJob(job: PrintRequest): Promise<void> { await this.printerService.startPrint(this.centerId, job); }
   pauseJob(): void { this.printerService.pause(this.centerId); }
   resumeJob(): void { this.printerService.resume(this.centerId); }
-  cancelJob(): void { if (window.confirm('Cancel this simulated print job and return it to the queue?')) this.printerService.cancel(this.centerId); }
+  cancelJob(): void { if (window.confirm('Cancel this printer job and return it to the queue?')) this.printerService.cancel(this.centerId); }
   testPrint(): void { this.printerService.testPrint(this.centerId); }
   clearQueue(): void {
     if (!window.confirm('Remove every pending request from the print queue?')) return;

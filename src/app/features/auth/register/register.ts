@@ -44,6 +44,19 @@ export class Register {
   registerError = '';
   isLoading = false;
 
+  // BUG 7 FIX: separate flag for social login so submit button
+  // loading does not disable social buttons and vice versa.
+  isSocialLoading = false;
+
+  // Set once registration succeeds; drives the Welcome screen shown
+  // in place of the form (Print Center details + QR code + Login button).
+  registrationResult: {
+    printCenterName: string;
+    address: string;
+    centerCode: string;
+    qrImage: string;
+  } | null = null;
+
   private readonly apiUrl = apiUrl('auth/register');
 
   constructor(
@@ -65,11 +78,17 @@ export class Register {
           Validators.required
         ],
 
+        // BUG 5 FIX: frontend validator was `^[0-9]{10}$` (exactly 10 digits)
+        // but the backend authRoutes.js accepts `isLength({ min: 7, max: 20 })`.
+        // This caused valid numbers (e.g. with country code, or 7-9 digits) to
+        // be rejected on the frontend but accepted by the API — inconsistent.
+        // Updated to `[0-9]{7,15}` which covers Indian (10-digit) and
+        // international formats while still matching backend's 7-20 range.
         mobile: [
           '',
           [
             Validators.required,
-            Validators.pattern('^[0-9]{10}$')
+            Validators.pattern('^[0-9]{7,15}$')
           ]
         ],
 
@@ -119,6 +138,21 @@ export class Register {
     return this.registerForm.controls;
   }
 
+  goToLogin(): void {
+    this.router.navigate(['/login']);
+  }
+
+  downloadQr(): void {
+    if (!this.registrationResult?.qrImage) {
+      return;
+    }
+
+    const link = document.createElement('a');
+    link.href = this.registrationResult.qrImage;
+    link.download = `${this.registrationResult.centerCode || 'scan2print'}-qr.png`;
+    link.click();
+  }
+
   togglePassword(): void {
     this.showPassword =
       !this.showPassword;
@@ -129,9 +163,35 @@ export class Register {
       !this.showConfirmPassword;
   }
 
+
+  // ================= SOCIAL LOGIN =================
+
+  // BUG 4 FIX: socialAuth.start() can throw (e.g. popup blocked by browser).
+  // Wrapped in try/catch so the error is shown as a notification rather than
+  // silently swallowed. Also uses isSocialLoading (Bug 7 fix).
+
   socialLogin(provider: 'google' | 'microsoft' | 'apple'): void {
-    this.socialAuth.start(provider);
+    if (provider === 'apple' || provider === 'microsoft') {
+      this.notifications.info(`${provider} Sign-In coming soon.`);
+      return;
+    }
+
+    this.isSocialLoading = true;
+
+    try {
+      this.socialAuth.start(provider);
+    } catch (error: any) {
+      this.notifications.error(
+        error?.message || `${provider} sign-in could not be started. Please try again.`
+      );
+    } finally {
+      // Reset immediately — the real result arrives via postMessage from popup.
+      this.isSocialLoading = false;
+    }
   }
+
+
+  // ================= REGISTER =================
 
   register(): void {
 
@@ -188,9 +248,15 @@ export class Register {
 
           this.registerForm.reset();
 
-          this.router.navigate([
-            '/login'
-          ]);
+          // Keep the user on this page: swap the form out for a
+          // Welcome screen with their Print Center + QR details,
+          // then let them log in manually via its Login button.
+          this.registrationResult = {
+            printCenterName: response.user?.printCenterName || '',
+            address: response.user?.address || '',
+            centerCode: response.user?.centerCode || '',
+            qrImage: response.qr?.image || response.user?.qrCode || ''
+          };
         },
 
         error: (error) => {

@@ -10,9 +10,29 @@
     <div class="card-heading"><div><h2>Completed queue</h2><p>Local file content is removed automatically when the countdown reaches zero.</p></div><div class="card-actions"><button type="button" class="button secondary" (click)="refresh()"><i class="fa-solid fa-rotate"></i>Refresh</button><button type="button" class="button secondary" (click)="exportCompleted()"><i class="fa-solid fa-file-csv"></i>Export CSV</button></div></div>
     <div class="toolbar"><input class="search-control" type="search" [(ngModel)]="searchText" (input)="applyFilters()" placeholder="Search requests, customers or files"><select class="control" [(ngModel)]="documentType" (change)="applyFilters()"><option value="all">All file types</option><option *ngFor="let type of documentTypes" [value]="type">{{ type | uppercase }}</option></select><select class="control" [(ngModel)]="printedBy" (change)="applyFilters()"><option value="all">All printers</option><option *ngFor="let printer of printedByOptions" [value]="printer">{{ printer }}</option></select><select class="control" [(ngModel)]="sortBy" (change)="applyFilters()"><option value="latest">Newest first</option><option value="oldest">Oldest first</option></select><input class="control" type="date" [(ngModel)]="selectedDate" (change)="applyFilters()" aria-label="Completed date"></div>
     <div class="table-wrap" *ngIf="pageItems.length; else noCompleted"><table class="data-table"><thead><tr><th>Request</th><th>Document</th><th>Customer</th><th>Completed</th><th>Auto-delete</th><th>Actions</th></tr></thead><tbody>
-      <tr *ngFor="let request of pageItems"><td><strong>{{ request.id }}</strong><br><span class="muted">{{ request.printedBy || 'Print Center' }}</span></td><td>{{ request.fileName }}<br><span class="muted">{{ request.pages * request.copies }} page{{ request.pages * request.copies === 1 ? '' : 's' }}</span></td><td>{{ request.customerName }}</td><td>{{ request.completedAt | date:'dd MMM, HH:mm' }}</td><td><span class="badge completed">{{ countdown(request) }}</span></td><td><div class="inline-actions"><button type="button" class="button secondary small icon" (click)="viewRequest(request)" title="Preview"><i class="fa-regular fa-eye"></i></button><button type="button" class="button secondary small icon" (click)="downloadFile(request)" [disabled]="!canDownload()" title="Download"><i class="fa-solid fa-download"></i></button><button type="button" class="button secondary small icon" (click)="showRequestInfo(request)" title="Retention details"><i class="fa-solid fa-circle-info"></i></button></div></td></tr>
+      <tr *ngFor="let request of pageItems"><td><strong>Token {{ request.tokenNumber }}{{ request.tokenSubIndex ? '.' + request.tokenSubIndex : '' }}</strong><br><span class="muted">{{ request.printedBy || 'Print Center' }}</span></td><td>{{ request.fileName }}<br><span class="muted">{{ request.pages * request.copies }} page{{ request.pages * request.copies === 1 ? '' : 's' }}</span></td><td>{{ request.customerName }}</td><td>{{ request.completedAt | date:'dd MMM, HH:mm' }}</td><td><span class="badge completed">{{ countdown(request) }}</span></td><td><div class="inline-actions"><button type="button" class="button secondary small icon" (click)="viewRequest(request)" title="Preview"><i class="fa-regular fa-eye"></i></button><button type="button" class="button secondary small icon" (click)="downloadFile(request)" [disabled]="!canDownload()" title="Download"><i class="fa-solid fa-download"></i></button><button type="button" class="button secondary small icon" (click)="showRequestInfo(request)" title="Retention details"><i class="fa-solid fa-circle-info"></i></button></div></td></tr>
     </tbody></table></div>
-    <ng-template #noCompleted><div class="empty-state"><i class="fa-regular fa-circle-check"></i><h3>No completed jobs yet</h3><p>Finish a simulated print from Pending Queue to see its history and auto-delete countdown here.</p></div></ng-template>
+    <ng-template #noCompleted><div class="empty-state"><i class="fa-regular fa-circle-check"></i><h3>No completed jobs yet</h3><p>Completed jobs and their server-side auto-delete countdown appear here automatically.</p></div></ng-template>
     <div class="pagination"><span>{{ autoDeleted }} expired file{{ autoDeleted === 1 ? '' : 's' }} cleared</span><button type="button" class="button secondary small" [disabled]="currentPage === 1" (click)="previousPage()">Previous</button><button type="button" class="button secondary small" [disabled]="currentPage * pageSize >= filteredRequests.length" (click)="nextPage()">Next</button></div>
   </section>
+
+  <!-- ================= SECURE PDF VIEWER MODAL ================= -->
+  <div class="viewer-overlay" *ngIf="viewerOpen" (click)="closeViewer()">
+    <div class="viewer-modal" (click)="$event.stopPropagation()">
+      <div class="viewer-header">
+        <div class="viewer-title">
+          <div class="viewer-file-icon">PDF</div>
+          <span class="viewer-filename">{{ viewerFileName }}</span>
+        </div>
+        <button type="button" class="viewer-close-btn" (click)="closeViewer()" title="Close">✕</button>
+      </div>
+      <div class="viewer-loading" *ngIf="viewerLoading">
+        <div class="viewer-spinner"></div>
+        <p>Loading document...</p>
+      </div>
+      <div class="viewer-body" *ngIf="!viewerLoading && viewerUrl">
+        <iframe [src]="viewerUrl" class="viewer-iframe" frameborder="0"></iframe>
+      </div>
+    </div>
+  </div>
 </section>

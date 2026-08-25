@@ -1,5 +1,7 @@
 const PrintRequest = require('../models/PrintRequest');
 const Report = require('../models/Report');
+const PrintCenter = require('../models/PrintCenter');
+const { getCenterStorageBytes } = require('./storageService');
 
 function periodStart(date, period) {
   const value = new Date(date);
@@ -12,16 +14,17 @@ function periodStart(date, period) {
 
 async function dashboardSummary(centerId) {
   const today = periodStart(new Date(), 'daily');
-  const [statusCounts, todayCompleted, storage] = await Promise.all([
+  const [statusCounts, todayCompleted, center] = await Promise.all([
     PrintRequest.aggregate([{ $match: { centerId } }, { $group: { _id: '$status', count: { $sum: 1 } } }]),
     PrintRequest.countDocuments({ centerId, status: 'completed', completedAt: { $gte: today } }),
-    PrintRequest.aggregate([{ $match: { centerId, status: { $ne: 'deleted' } } }, { $group: { _id: null, bytes: { $sum: '$fileSize' } } }]),
+    PrintCenter.findById(centerId).select('shopId').lean(),
   ]);
+  const storageBytes = center?.shopId ? await getCenterStorageBytes(center.shopId) : 0;
   const counts = Object.fromEntries(statusCounts.map((entry) => [entry._id, entry.count]));
   return {
     totalUploads: statusCounts.reduce((sum, entry) => sum + entry.count, 0), newRequests: counts.new || 0,
     pendingRequests: counts.pending || 0, printingRequests: counts.printing || 0,
-    completedRequests: counts.completed || 0, completedToday: todayCompleted, storageBytes: storage[0]?.bytes || 0,
+    completedRequests: counts.completed || 0, completedToday: todayCompleted, storageBytes,
   };
 }
 

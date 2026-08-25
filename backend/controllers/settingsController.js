@@ -18,8 +18,8 @@ function applySettings(settings, source) {
     if (Object.prototype.hasOwnProperty.call(source, field)) settings[field] = source[field];
   });
   const retention = Number(settings.autoDeleteMinutes);
-  if (!Number.isInteger(retention) || retention < 1 || retention > 10080) {
-    throw new ApiError(400, 'Auto-delete duration must be between 1 minute and 7 days.');
+  if (!Number.isInteger(retention) || retention < 0 || retention > 10080) {
+    throw new ApiError(400, 'Auto-delete duration must be between 0 (immediately) and 7 days.');
   }
   settings.autoDeleteMinutes = retention;
 }

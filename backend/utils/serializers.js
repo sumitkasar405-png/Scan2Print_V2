@@ -5,6 +5,7 @@ function serializeUpload(upload) {
     ...item,
     _id: id,
     id,
+    centerId: String(item.centerId?._id || item.centerId?.id || item.centerId || ''),
     fileName: item.originalFileName,
     mimeType: item.fileType,
     customerPhone: item.customerMobile || '',

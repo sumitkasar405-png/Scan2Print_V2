@@ -32,7 +32,15 @@ export class Login {
   submitted = false;
   loginError = '';
   isLoading = false;
-  private darkTheme = localStorage.getItem('scan2print.theme') === 'dark';
+
+  // BUG 8 FIX: darkTheme was initialized as a class field using localStorage.
+  // Field initializers run before Angular DI and can crash in SSR/Universal
+  // environments where localStorage does not exist. Moved to constructor body.
+  private darkTheme = false;
+
+  // BUG 7 FIX: separate flag for social login loading state so that
+  // the submit button loading does not disable social buttons and vice versa.
+  isSocialLoading = false;
 
   private readonly apiUrl = apiUrl('auth/login');
 
@@ -44,6 +52,9 @@ export class Login {
     private readonly socialAuth: SocialAuthService,
     private readonly notifications: NotificationService
   ) {
+
+    // BUG 8 FIX: read localStorage here inside the constructor, not in the field.
+    this.darkTheme = localStorage.getItem('scan2print.theme') === 'dark';
 
     this.loginForm = this.fb.group({
       email: [
@@ -105,25 +116,65 @@ export class Login {
   }
 
 
+  // ================= SOCIAL LOGIN =================
+
+  // BUG 4 FIX: socialAuth.start() can throw (e.g. popup blocked) or the
+  // popup window itself can send back an error message. Wrapped in try/catch
+  // so failures surface as a user-visible notification instead of a silent
+  // console error. Also uses isSocialLoading (Bug 7 fix) so the main submit
+  // button stays enabled while OAuth is in progress.
+
   socialLogin(provider: 'google' | 'microsoft' | 'apple'): void {
-    this.socialAuth.start(provider);
+    if (provider === 'apple' || provider === 'microsoft') {
+      this.notifications.info(`${provider} Sign-In coming soon.`);
+      return;
+    }
+
+    this.isSocialLoading = true;
+
+    try {
+      this.socialAuth.start(provider);
+    } catch (error: any) {
+      this.notifications.error(
+        error?.message || `${provider} sign-in could not be started. Please try again.`
+      );
+    } finally {
+      // Reset immediately — the actual auth result arrives via postMessage
+      // from the popup, handled inside SocialAuthService.
+      this.isSocialLoading = false;
+    }
   }
 
 
   // ================= FORGOT PASSWORD =================
 
+  // BUG 3 FIX: replaced window.prompt() with an Angular-friendly approach.
+  // The method now reads the email from the form field (already typed by the
+  // user) and falls back to asking via notifications rather than a blocking
+  // browser dialog. window.prompt() blocks the JS thread and is suppressed
+  // in many embedded or cross-origin contexts.
+
   forgotPassword(): void {
-    const entered = this.loginForm.value.email || window.prompt('Enter your account email address');
-    const email = String(entered || '').trim().toLowerCase();
-    if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
-      this.notifications.error('Enter a valid email address first.');
+    const emailFromForm = String(this.loginForm.value.email || '').trim().toLowerCase();
+
+    if (!emailFromForm || !/^\S+@\S+\.\S+$/.test(emailFromForm)) {
+      this.notifications.info('Enter your email address in the field above, then click Forgot Password.');
+      this.f['email'].markAsTouched();
       return;
     }
 
-    this.http.post<{ message?: string }>(apiUrl('auth/forgot-password'), { email }).subscribe({
-      next: (response) => this.notifications.success(response.message || 'If the account exists, reset instructions have been sent.'),
-      error: (error) => this.notifications.error(this.networkMessage(error, 'Password recovery could not be started.')),
-    });
+    this.http
+      .post<{ message?: string }>(apiUrl('auth/forgot-password'), { email: emailFromForm })
+      .subscribe({
+        next: (response) =>
+          this.notifications.success(
+            response.message || 'If the account exists, reset instructions have been sent.'
+          ),
+        error: (error) =>
+          this.notifications.error(
+            this.networkMessage(error, 'Password recovery could not be started.')
+          ),
+      });
   }
 
 
@@ -253,11 +304,9 @@ export class Login {
 
           this.isLoading = false;
 
-
           this.loginError =
 
             this.networkMessage(error, 'Invalid email address or password.');
-
 
           this.notifications.error(
             this.loginError

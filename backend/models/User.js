@@ -15,15 +15,15 @@ const userSchema = new mongoose.Schema(
 
     username: {
       type: String,
-      required: true,
       unique: true,
       trim: true
     },
 
     mobile: {
       type: String,
-      required: true,
+      required: false,
       unique: true,
+      sparse: true,
       trim: true
     },
 
@@ -39,13 +39,12 @@ const userSchema = new mongoose.Schema(
 
     printCenterName: {
       type: String,
-      required: true,
       trim: true
     },
 
     address: {
       type: String,
-      required: true,
+      
       trim: true
     },
 
@@ -53,15 +52,23 @@ const userSchema = new mongoose.Schema(
 
     password: {
       type: String,
-      required: true,
+      required: false,
       minlength: 6
     },
+
+    // ================= AUTH PROVIDER =================
+
+provider: {
+  type: String,
+  enum: ['local', 'google', 'microsoft', 'apple'],
+  default: 'local',
+},
 
     // ================= UNIQUE CENTER CODE =================
 
     centerCode: {
       type: String,
-      required: true,
+      
       unique: true,
       trim: true,
       uppercase: true

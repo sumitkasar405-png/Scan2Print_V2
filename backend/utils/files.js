@@ -1,10 +1,14 @@
 const fs = require('fs/promises');
 const path = require('path');
 
-const allowedExtensions = new Set(['.pdf', '.doc', '.docx', '.png', '.jpg', '.jpeg', '.zip']);
+const allowedExtensions = new Set([
+  '.pdf', '.doc', '.docx', '.ppt', '.pptx', '.xls', '.xlsx', '.png', '.jpg', '.jpeg',
+]);
 const allowedMimeTypes = new Set([
   'application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'image/png', 'image/jpeg', 'application/zip', 'application/x-zip-compressed', 'application/x-zip', 'application/x-compressed',
+  'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'image/png', 'image/jpeg',
 ]);
 
 const browserGenericMimeTypes = new Set(['', 'application/octet-stream', 'binary/octet-stream']);
@@ -13,15 +17,18 @@ const mimeByExtension = Object.freeze({
   '.pdf': 'application/pdf',
   '.doc': 'application/msword',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.ppt': 'application/vnd.ms-powerpoint',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.xls': 'application/vnd.ms-excel',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
-  '.zip': 'application/zip',
 });
 
-const compoundDocumentExtensions = new Set(['.doc']);
-const zipContainerExtensions = new Set(['.docx', '.zip']);
-const printableExtensions = new Set(['.pdf', '.doc', '.docx', '.png', '.jpg', '.jpeg']);
+const compoundDocumentExtensions = new Set(['.doc', '.ppt', '.xls']);
+const zipContainerExtensions = new Set(['.docx', '.pptx', '.xlsx']);
+const printableExtensions = new Set(['.pdf', '.doc', '.docx', '.ppt', '.pptx', '.xls', '.xlsx', '.png', '.jpg', '.jpeg']);
 
 function fileExtension(name) {
   return path.extname(name || '').toLowerCase();
@@ -90,7 +97,7 @@ async function validateStoredFile(filePath, extension) {
  * central directory before retaining them so a tiny compressed archive cannot
  * consume unbounded disk or memory in a downstream print/preview tool.
  */
-async function validateZipContainer(filePath, extension = '.zip') {
+async function validateZipContainer(filePath, extension = '.docx') {
   const maximumEntries = Number(process.env.MAX_ARCHIVE_ENTRIES || 2_000);
   const maximumUncompressedBytes = Number(process.env.MAX_ARCHIVE_UNCOMPRESSED_BYTES || 250 * 1024 * 1024);
   const maximumExpansionRatio = Number(process.env.MAX_ARCHIVE_EXPANSION_RATIO || 100);
@@ -119,7 +126,7 @@ async function validateZipContainer(filePath, extension = '.zip') {
     let compressedBytes = 0;
     let uncompressedBytes = 0;
     let hasContentTypes = false;
-    let hasWordDocument = false;
+    let hasRequiredOfficeDocument = false;
     while (offset < directory.length) {
       if (offset + 46 > directory.length || directory.readUInt32LE(offset) !== 0x02014b50) return false;
       const compressed = directory.readUInt32LE(offset + 20);
@@ -134,7 +141,9 @@ async function validateZipContainer(filePath, extension = '.zip') {
       // downstream printer/preview tool. Zip entries always use '/'.
       if (!entryName || entryName.startsWith('/') || entryName.includes('\\') || entryName.split('/').includes('..')) return false;
       if (entryName === '[Content_Types].xml') hasContentTypes = true;
-      if (entryName === 'word/document.xml') hasWordDocument = true;
+      if (extension === '.docx' && entryName === 'word/document.xml') hasRequiredOfficeDocument = true;
+      if (extension === '.pptx' && entryName === 'ppt/presentation.xml') hasRequiredOfficeDocument = true;
+      if (extension === '.xlsx' && entryName === 'xl/workbook.xml') hasRequiredOfficeDocument = true;
       countedEntries += 1;
       compressedBytes += compressed;
       uncompressedBytes += uncompressed;
@@ -143,7 +152,7 @@ async function validateZipContainer(filePath, extension = '.zip') {
     }
     if (countedEntries !== entries) return false;
     if (uncompressedBytes > Math.max(1, compressedBytes) * maximumExpansionRatio) return false;
-    return extension !== '.docx' || (hasContentTypes && hasWordDocument);
+    return hasContentTypes && hasRequiredOfficeDocument;
   } finally {
     await handle.close();
   }

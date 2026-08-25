@@ -23,6 +23,18 @@ const printRequestSchema = new mongoose.Schema(
 
     sequenceNumber: { type: Number, required: true, index: true },
 
+    // Customer-facing "today's number" — resets to 1 per QR code, per
+    // business day (see utils/businessDay.js). Distinct from
+    // sequenceNumber, which stays globally unique/never resets.
+    tokenNumber: { type: Number, required: true, index: true },
+
+    // Set only when a customer uploads several files in one batch: all
+    // files in that batch share the same tokenNumber, and this holds each
+    // file's 1-based position within the batch (shown as "Token 5.1",
+    // "Token 5.2", ...). null/undefined for single-file uploads, where the
+    // plain tokenNumber is shown with no sub-number.
+    tokenSubIndex: { type: Number, default: null },
+
     // Generated in the customer browser and scoped to the print center.
     // It turns an interrupted upload retry into a read of the original
     // request, rather than a second print job.

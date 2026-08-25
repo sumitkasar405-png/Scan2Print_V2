@@ -69,4 +69,29 @@ async function generateQrForCenter(center) {
   return getOrCreatePermanentQr(center);
 }
 
-module.exports = { generateQrForCenter, getOrCreatePermanentQr };
+/**
+ * generateQRCode(userId, centerCode)
+ * Called by authController during registration.
+ * Builds a minimal center-like object so createPermanentQr can work
+ * without requiring a full PrintCenter DB record at signup time.
+ * Returns { url, qrCodeImage } on success.
+ */
+async function generateQRCode(userId, centerCode) {
+  const { publicUploadUrl } = require('../utils/publicUrl');
+  const uploadUrl = publicUploadUrl(centerCode);
+
+  const centerLike = {
+    _id: userId,
+    shopId: centerCode,
+    uploadUrl,
+  };
+
+  const qr = await createPermanentQr(centerLike);
+
+  return {
+    url: qr.publicUrl,
+    qrCodeImage: qr.dataUrl,
+  };
+}
+
+module.exports = { generateQrForCenter, getOrCreatePermanentQr, generateQRCode };

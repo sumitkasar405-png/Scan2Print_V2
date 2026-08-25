@@ -8,27 +8,37 @@ const Printer = require('../models/Printer');
 const PrinterJob = require('../models/PrinterJob');
 const PrintRequest = require('../models/PrintRequest');
 const PrintCenter = require('../models/PrintCenter');
+const PendingQueue = require('../models/PendingQueue');
 const { emitToCenter } = require('./socketService');
 const { transitionUpload, publishUploadTransition } = require('./printWorkflowService');
 const { recordActivity, notifyCenter } = require('./auditService');
 const { isPrintableFile } = require('../utils/files');
 const { probeIppPrinter, getIppJobState, pauseIppPrinter, resumeIppPrinter, cancelIppJob, submitIppPrintJob } = require('./ippService');
 const { emitRefreshEvents } = require('./realtimeService');
+const { uploadsRoot } = require('../utils/uploadPaths');
 const ApiError = require('../utils/apiError');
 
 const execFileAsync = promisify(execFile);
 const safePs = (value) => String(value).replace(/'/g, "''");
-const uploadsRoot = path.resolve(__dirname, '..', 'uploads');
+let windowsPrinterApi = null;
+if (process.platform === 'win32') {
+  try { windowsPrinterApi = require('pdf-to-printer'); } catch (error) { console.error('pdf-to-printer is unavailable:', error.message); }
+}
 
 async function detectSystemPrinters() {
   if (process.platform === 'win32') {
-    const script = "Get-Printer | Select-Object Name,DriverName,PortName,PrinterStatus,Shared | ConvertTo-Json -Compress";
+    const script = "$default=(Get-CimInstance Win32_Printer | Where-Object {$_.Default} | Select-Object -First 1 -ExpandProperty Name); Get-Printer | Select-Object Name,DriverName,PortName,PrinterStatus,Shared,@{Name='IsDefault';Expression={$_.Name -eq $default}} | ConvertTo-Json -Compress";
     try {
-      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 10000 });
+      const [{ stdout }, libraryPrinters] = await Promise.all([
+        execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 10000 }),
+        windowsPrinterApi?.getPrinters?.().catch(() => []) || Promise.resolve([]),
+      ]);
       const parsed = JSON.parse(stdout || '[]');
-      return (Array.isArray(parsed) ? parsed : [parsed]).map((printer) => ({
+      const libraryByName = new Map(libraryPrinters.map((printer) => [printer.name, printer]));
+      return (Array.isArray(parsed) ? parsed : [parsed]).filter(Boolean).map((printer) => ({
         name: printer.Name, systemName: printer.Name, driver: printer.DriverName || '', port: printer.PortName || '',
-        status: normalizeSystemStatus(printer.PrinterStatus), connection: 'system',
+        paper: libraryByName.get(printer.Name)?.paperSizes?.[0] || 'A4',
+        status: normalizeSystemStatus(printer.PrinterStatus), connection: 'system', isDefault: Boolean(printer.IsDefault),
       }));
     } catch (error) { return []; }
   }
@@ -94,11 +104,31 @@ async function cupsJobIds(printer, completed = false) {
   }
 }
 
+async function windowsPrintJobs(printerName) {
+  if (process.platform !== 'win32' || !printerName) return [];
+  const script = `Get-PrintJob -PrinterName '${safePs(printerName)}' -ErrorAction SilentlyContinue | Select-Object JobIdentifier,JobStatus,SubmittedTime,DocumentName | ConvertTo-Json -Compress`;
+  try {
+    const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 10000 });
+    const parsed = JSON.parse(stdout || '[]');
+    return (Array.isArray(parsed) ? parsed : [parsed]).filter(Boolean);
+  } catch (error) {
+    return [];
+  }
+}
+
+function windowsJobIdentifier(printerName, job) {
+  const id = Number(job?.JobIdentifier);
+  return Number.isInteger(id) && id >= 0 ? `${printerName}-${id}` : '';
+}
+
+function windowsJobIsFailed(job) {
+  return /error|offline|blocked|paper|deleted/i.test(String(job?.JobStatus || ''));
+}
+
 /**
  * CUPS retains terminal jobs and exposes their IDs, so those jobs can be
- * safely finalized without guessing from a process exit.  Windows PrintTo
- * only exposes the launching application's PID, not a durable spooler ID;
- * those jobs must be finalized by the status callback endpoint instead.
+ * safely finalized without guessing from a process exit.  Windows jobs are
+ * reconciled against the local spooler after pdf-to-printer submits them.
  */
 async function reconcilePrinterJobs(printer) {
   if (printer.connection === 'ipp' && printer.ippUrl) {
@@ -113,6 +143,31 @@ async function reconcilePrinterJobs(printer) {
         if (state === 8) settled.push(await completePrinterJob({ centerId: printer.centerId, jobId: job._id, actorId: job.requestedBy, status: 'failed', error: 'Aborted by printer.' }));
       } catch (error) {
         console.error(`Unable to reconcile IPP printer job ${job._id}:`, error.message);
+      }
+    }
+    return settled;
+  }
+  if (process.platform === 'win32') {
+    const jobs = await PrinterJob.find({ printerId: printer._id, status: { $in: ['queued', 'printing', 'paused'] } });
+    const activeJobs = await windowsPrintJobs(printer.systemName || printer.name);
+    const activeById = new Map(activeJobs.map((item) => [windowsJobIdentifier(printer.systemName || printer.name, item), item]));
+    const settled = [];
+    for (const job of jobs) {
+      const spoolerJob = job.systemJobId ? activeById.get(job.systemJobId) : null;
+      try {
+        if (spoolerJob) {
+          job.spoolerSeen = true;
+          if (windowsJobIsFailed(spoolerJob)) {
+            await job.save();
+            settled.push(await completePrinterJob({ centerId: printer.centerId, jobId: job._id, actorId: job.requestedBy, status: 'failed', error: `Windows spooler reported ${spoolerJob.JobStatus}.` }));
+          } else {
+            await job.save();
+          }
+        } else if (job.spoolerSeen) {
+          settled.push(await completePrinterJob({ centerId: printer.centerId, jobId: job._id, actorId: job.requestedBy, status: 'completed' }));
+        }
+      } catch (error) {
+        console.error(`Unable to reconcile Windows printer job ${job._id}:`, error.message);
       }
     }
     return settled;
@@ -132,13 +187,49 @@ async function reconcilePrinterJobs(printer) {
   return settled;
 }
 
-async function sendToSystemSpooler(printer, upload) {
+async function sendToSystemSpooler(printer, upload, job) {
   if (!upload?.filePath) throw new ApiError(400, 'The document file is unavailable for printing.');
+  if (printer.connection === 'agent') {
+    // The printer is only reachable through a shop-local Print Agent over
+    // MQTT — this process has no direct OS access to it. Hand the job off
+    // and let handleJobStatus() in mqttService.js finish it later once the
+    // agent reports back.
+    if (!job || !upload._id) throw new ApiError(501, 'Test prints are not yet supported for agent-connected printers. Send a real customer document to verify the connection.');
+    const { publishJob } = require('./mqttService');
+    return publishJob(String(printer.centerId), { job, printer, upload });
+  }
   if (printer.connection === 'ipp' && printer.ippUrl) return submitIppPrintJob(printer, upload);
   if (process.platform === 'win32') {
-    const script = `Start-Process -FilePath '${safePs(upload.filePath)}' -Verb PrintTo -ArgumentList '${safePs(printer.systemName || printer.name)}' -PassThru | Select-Object -ExpandProperty Id`;
-    const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 30000 });
-    return { externalJobId: String(stdout).trim(), systemJobId: '' };
+    const printerName = printer.systemName || printer.name;
+    const before = await windowsPrintJobs(printerName);
+    const beforeIds = new Set(before.map((job) => windowsJobIdentifier(printerName, job)));
+    const extension = path.extname(upload.filePath).toLowerCase();
+    if (windowsPrinterApi && ['.pdf', '.png', '.jpg', '.jpeg'].includes(extension)) {
+      await windowsPrinterApi.print(upload.filePath, {
+        printer: printerName,
+        copies: upload.copies,
+        paperSize: upload.paperSize,
+        orientation: upload.orientation === 'auto' ? undefined : upload.orientation,
+        monochrome: upload.colorMode === 'black-white',
+        side: upload.printSide === 'double' ? 'duplexlong' : 'simplex',
+        silent: true,
+      });
+    } else {
+      // Office files are handed to their installed native application. PDF
+      // and image files always use pdf-to-printer above for direct spooler
+      // submission without a browser dialog.
+      const script = `Start-Process -FilePath '${safePs(upload.filePath)}' -Verb PrintTo -ArgumentList '${safePs(printerName)}' -PassThru | Select-Object -ExpandProperty Id`;
+      await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 30000 });
+    }
+
+    let submitted = null;
+    for (let attempt = 0; attempt < 10 && !submitted; attempt += 1) {
+      const after = await windowsPrintJobs(printerName);
+      submitted = after.find((job) => !beforeIds.has(windowsJobIdentifier(printerName, job))) || null;
+      if (!submitted) await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    const systemJobId = submitted ? windowsJobIdentifier(printerName, submitted) : '';
+    return { externalJobId: `windows-${randomUUID()}`, systemJobId, spoolerSeen: Boolean(submitted), completionConfirmed: !submitted };
   }
   const args = [];
   if (printer.systemName || printer.name) args.push('-d', printer.systemName || printer.name);
@@ -219,11 +310,20 @@ async function startPrinterJob({ centerId, uploadId, printerId, actorId }) {
     await publishUploadTransition({ upload, previousStatus: previous.status, status: 'printing', actorId });
     emitToCenter(centerId, 'printer:job', job.toObject());
 
-    const spoolerResult = await sendToSystemSpooler(printer, upload);
+    const spoolerResult = await sendToSystemSpooler(printer, upload, job);
     job.externalJobId = spoolerResult.externalJobId;
     job.systemJobId = spoolerResult.systemJobId;
+    job.spoolerSeen = Boolean(spoolerResult.spoolerSeen);
     await job.save();
     await recordActivity({ centerId, actorId, type: 'printer.submitted', message: `Print request ${upload.requestId} was accepted by ${printer.name}.`, metadata: { printerJobId: String(job._id) } });
+    // When Windows completes a tiny job before it can be read back from the
+    // spooler, pdf-to-printer has still confirmed successful native dispatch.
+    // Finalize that real submission asynchronously after the printing event
+    // has reached every connected dashboard.
+    if (spoolerResult.completionConfirmed) {
+      setTimeout(() => completePrinterJob({ centerId, jobId: job._id, actorId, status: 'completed' })
+        .catch((error) => console.error(`Unable to finalize Windows printer job ${job._id}:`, error.message)), 250).unref();
+    }
     return job;
   } catch (error) {
     if (!upload || !job) {
@@ -243,6 +343,7 @@ async function startPrinterJob({ centerId, uploadId, printerId, actorId }) {
 async function completePrinterJob({ centerId, jobId, actorId, status = 'completed', error = '' }) {
   const job = await PrinterJob.findOne({ _id: jobId, centerId });
   if (!job) throw new ApiError(404, 'Printer job not found.');
+  if (['completed', 'failed', 'cancelled'].includes(job.status)) return job;
   const [printer, upload] = await Promise.all([Printer.findById(job.printerId), PrintRequest.findById(job.uploadId)]);
   if (!printer || !upload) throw new ApiError(404, 'Associated printer or print request was removed.');
   if (status === 'completed') {
@@ -281,6 +382,12 @@ async function runPowerShell(script) {
 
 async function runPrinterCommand(printer, action, job = null) {
   const printerName = printer.systemName || printer.name;
+  if (printer.connection === 'agent') {
+    // No OS access from this process — ask the shop's local agent to carry
+    // out the action and to report the result back over MQTT status/etc.
+    const { publishControl } = require('./mqttService');
+    return publishControl(String(printer.centerId), { action, printerId: printer._id, job });
+  }
   if (printer.connection === 'ipp' && printer.ippUrl) {
     if (action === 'pause') return pauseIppPrinter(printer.ippUrl);
     if (action === 'resume' || action === 'restart') return resumeIppPrinter(printer.ippUrl);

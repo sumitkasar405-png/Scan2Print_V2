@@ -33,13 +33,19 @@ async function publishUploadTransition({ upload, previousStatus, status, actorId
   });
   emitToCenter(upload.centerId, 'queue:updated', { upload: serialized, previousStatus, status });
   emitToCenter(upload.centerId, status === 'completed' ? 'upload:completed' : 'upload:updated', serialized);
+  emitToCenter(upload.centerId, 'statusChanged', { upload: serialized, previousStatus, status });
+  if (status === 'printing') emitToCenter(upload.centerId, 'printStarted', serialized);
   emitRefreshEvents(upload.centerId, `upload.${status}`, { uploadId: String(upload._id), status, previousStatus });
   return serialized;
 }
 
 async function autoDeleteAt(centerId, completedAt) {
   const settings = await Settings.findOne({ centerId }).lean();
-  const minutes = settings?.autoDeleteMinutes || 5;
+  // BUG FIX: `settings?.autoDeleteMinutes || 5` treated 0 (immediate deletion)
+  // as falsy and silently fell back to a 5-minute delay. Number.isFinite
+  // correctly keeps 0 as 0.
+  const stored = settings?.autoDeleteMinutes;
+  const minutes = Number.isFinite(stored) ? stored : 5;
   return new Date(completedAt.getTime() + minutes * 60 * 1000);
 }
 

@@ -1,120 +1,114 @@
 <div class="register-page">
 
   <!-- LEFT SIDE -->
-<section class="left-panel">
+  <section class="left-panel">
 
-  <!-- BRAND -->
-  <div class="brand">
-    <img
-      src="/assets/images/Scan2Print.jpeg"
-      alt="Scan2Print Logo"
-    />
+    <!-- BRAND -->
+    <div class="brand">
+      <img src="/assets/images/Scan2Print.jpeg" alt="Scan2Print Logo" />
 
-    <div>
-      <h2>Scan<span>2</span>Print</h2>
-      <p>SECURE DOCUMENT SHARING & SMART PRINT MANAGEMENT</p>
+      <div>
+        <h2>Scan<span>2</span>Print</h2>
+        <p>SECURE DOCUMENT SHARING & SMART PRINT MANAGEMENT</p>
+      </div>
     </div>
-  </div>
 
 
-  <!-- MAIN LEFT CONTENT -->
-  <div class="left-main">
+    <!-- MAIN LEFT CONTENT -->
+    <div class="left-main">
 
-    <!-- LEFT TEXT -->
-    <div class="hero-text">
+      <!-- LEFT TEXT -->
+      <div class="hero-text">
 
-      <h1>
-        Smart Printing
-        <span>Starts Here...!</span>
-      </h1>
+        <h1>
+          Smart Printing
+          <span>Starts Here...!</span>
+        </h1>
 
-      <p class="hero-description">
-        Join thousands of print centers using Scan2Print
-        to manage documents securely, efficiently and
-        professionally.
-      </p>
+        <p class="hero-description">
+          Join thousands of print centers using Scan2Print
+          to manage documents securely, efficiently and
+          professionally.
+        </p>
 
 
-      <div class="feature-list">
+        <div class="feature-list">
 
-        <div class="feature">
-          <div class="feature-icon">
-            <i class="fa-solid fa-shield-halved"></i>
+          <div class="feature">
+            <div class="feature-icon">
+              <i class="fa-solid fa-shield-halved"></i>
+            </div>
+
+            <div>
+              <h3>Browser Demo</h3>
+              <p>Configure local prototype data and privacy preferences.</p>
+            </div>
           </div>
 
-          <div>
-            <h3>Browser Demo</h3>
-            <p>Configure local prototype data and privacy preferences.</p>
+
+          <div class="feature">
+            <div class="feature-icon">
+              <i class="fa-solid fa-bolt"></i>
+            </div>
+
+            <div>
+              <h3>Fast & Easy</h3>
+              <p>Receive, manage and print documents with just a few clicks.</p>
+            </div>
           </div>
+
+
+          <div class="feature">
+            <div class="feature-icon">
+              <i class="fa-regular fa-clock"></i>
+            </div>
+
+            <div>
+              <h3>Auto Delete</h3>
+              <p>Documents are automatically deleted after printing.</p>
+            </div>
+          </div>
+
+
+          <div class="feature">
+            <div class="feature-icon">
+              <i class="fa-solid fa-chart-column"></i>
+            </div>
+
+            <div>
+              <h3>Smart Management</h3>
+              <p>Queue, track and manage all print requests in one place.</p>
+            </div>
+          </div>
+
         </div>
 
-
-        <div class="feature">
-          <div class="feature-icon">
-            <i class="fa-solid fa-bolt"></i>
-          </div>
-
-          <div>
-            <h3>Fast & Easy</h3>
-            <p>Receive, manage and print documents with just a few clicks.</p>
-          </div>
-        </div>
+      </div>
 
 
-        <div class="feature">
-          <div class="feature-icon">
-            <i class="fa-regular fa-clock"></i>
-          </div>
-
-          <div>
-            <h3>Auto Delete</h3>
-            <p>Documents are automatically deleted after printing.</p>
-          </div>
-        </div>
-
-
-        <div class="feature">
-          <div class="feature-icon">
-            <i class="fa-solid fa-chart-column"></i>
-          </div>
-
-          <div>
-            <h3>Smart Management</h3>
-            <p>Queue, track and manage all print requests in one place.</p>
-          </div>
-        </div>
-
+      <!-- RIGHT HERO IMAGE -->
+      <div class="hero-visual">
+        <img src="/assets/images/Scan2Print-hero.png" alt="Scan2Print secure printing" />
       </div>
 
     </div>
 
 
-    <!-- RIGHT HERO IMAGE -->
-    <div class="hero-visual">
-      <img
-        src="/assets/images/Scan2Print-hero.png"
-        alt="Scan2Print secure printing"
-      />
+    <!-- TRUSTED PRINT SHOPS BANNER -->
+    <div class="trusted-banner">
+      <img src="/assets/images/trusted-print-shops.png" alt="Trusted by Print Centers Across India" />
     </div>
 
-  </div>
-
-
-  <!-- TRUSTED PRINT SHOPS BANNER -->
-<div class="trusted-banner">
-  <img
-    src="/assets/images/trusted-print-shops.png"
-    alt="Trusted by Print Centers Across India"
-  />
-</div>
-
-</section>
+  </section>
 
 
   <!-- RIGHT SIDE -->
   <section class="right-panel">
 
     <div class="register-card">
+
+      <!-- REGISTER FORM (hidden once registration succeeds) -->
+      <ng-container *ngIf="!registrationResult">
 
       <div class="form-heading">
         <div class="heading-icon">
@@ -129,10 +123,7 @@
       </div>
 
 
-      <form
-        [formGroup]="registerForm"
-        (ngSubmit)="register()"
-      >
+      <form [formGroup]="registerForm" (ngSubmit)="register()">
 
         <!-- ROW 1 -->
         <div class="form-row">
@@ -144,17 +135,10 @@
             <div class="input-wrapper">
               <i class="fa-regular fa-user"></i>
 
-              <input
-                type="text"
-                formControlName="fullName"
-                placeholder="Enter full name"
-              />
+              <input type="text" formControlName="fullName" placeholder="Enter full name" />
             </div>
 
-            <small
-              *ngIf="submitted && f['fullName'].errors"
-              class="error"
-            >
+            <small *ngIf="submitted && f['fullName'].errors" class="error">
               Full name is required
             </small>
           </div>
@@ -167,17 +151,10 @@
             <div class="input-wrapper">
               <i class="fa-regular fa-user"></i>
 
-              <input
-                type="text"
-                formControlName="username"
-                placeholder="Choose a username"
-              />
+              <input type="text" formControlName="username" placeholder="Choose a username" />
             </div>
 
-            <small
-              *ngIf="submitted && f['username'].errors"
-              class="error"
-            >
+            <small *ngIf="submitted && f['username'].errors" class="error">
               Username is required
             </small>
           </div>
@@ -198,20 +175,17 @@
               <div class="phone-input">
                 <span>🇮🇳 +91</span>
 
-                <input
-                  type="tel"
-                  maxlength="10"
-                  formControlName="mobile"
-                  placeholder="Enter mobile number"
-                />
+                <!-- BUG 5 FIX: maxlength updated from 10 to 15 to match
+                     the new validator pattern ^[0-9]{7,15}$ which aligns
+                     with the backend's isLength({ min: 7, max: 20 }).
+                     Placeholder updated to reflect accepted formats. -->
+                <input type="tel" maxlength="15" formControlName="mobile"
+                  placeholder="Enter mobile number (7–15 digits)" />
               </div>
             </div>
 
-            <small
-              *ngIf="submitted && f['mobile'].errors"
-              class="error"
-            >
-              Enter a valid 10-digit mobile number
+            <small *ngIf="submitted && f['mobile'].errors" class="error">
+              Enter a valid mobile number (7–15 digits)
             </small>
           </div>
 
@@ -223,17 +197,10 @@
             <div class="input-wrapper">
               <i class="fa-regular fa-envelope"></i>
 
-              <input
-                type="email"
-                formControlName="email"
-                placeholder="Enter email address"
-              />
+              <input type="email" formControlName="email" placeholder="Enter email address" />
             </div>
 
-            <small
-              *ngIf="submitted && f['email'].errors"
-              class="error"
-            >
+            <small *ngIf="submitted && f['email'].errors" class="error">
               Enter a valid email address
             </small>
           </div>
@@ -248,17 +215,10 @@
           <div class="input-wrapper">
             <i class="fa-solid fa-shop"></i>
 
-            <input
-              type="text"
-              formControlName="printCenterName"
-              placeholder="Enter your print center name"
-            />
+            <input type="text" formControlName="printCenterName" placeholder="Enter your print center name" />
           </div>
 
-          <small
-            *ngIf="submitted && f['printCenterName'].errors"
-            class="error"
-          >
+          <small *ngIf="submitted && f['printCenterName'].errors" class="error">
             Print center name is required
           </small>
         </div>
@@ -271,17 +231,10 @@
           <div class="input-wrapper">
             <i class="fa-solid fa-location-dot"></i>
 
-            <textarea
-              rows="3"
-              formControlName="address"
-              placeholder="Enter your complete address"
-            ></textarea>
+            <textarea rows="3" formControlName="address" placeholder="Enter your complete address"></textarea>
           </div>
 
-          <small
-            *ngIf="submitted && f['address'].errors"
-            class="error"
-          >
+          <small *ngIf="submitted && f['address'].errors" class="error">
             Address is required
           </small>
         </div>
@@ -298,25 +251,16 @@
               <i class="fa-solid fa-lock"></i>
 
               <div class="password-box">
-                <input
-                  [type]="showPassword ? 'text' : 'password'"
-                  formControlName="password"
-                  placeholder="Create a password"
-                />
+                <input [type]="showPassword ? 'text' : 'password'" formControlName="password"
+                  placeholder="Create a password" />
 
-                <button
-                  type="button"
-                  (click)="togglePassword()"
-                >
+                <button type="button" (click)="togglePassword()">
                   {{ showPassword ? 'Hide' : 'Show' }}
                 </button>
               </div>
             </div>
 
-            <small
-              *ngIf="submitted && f['password'].errors"
-              class="error"
-            >
+            <small *ngIf="submitted && f['password'].errors" class="error">
               Password must contain at least 8 characters
             </small>
           </div>
@@ -330,16 +274,10 @@
               <i class="fa-solid fa-lock"></i>
 
               <div class="password-box">
-                <input
-                  [type]="showConfirmPassword ? 'text' : 'password'"
-                  formControlName="confirmPassword"
-                  placeholder="Confirm your password"
-                />
+                <input [type]="showConfirmPassword ? 'text' : 'password'" formControlName="confirmPassword"
+                  placeholder="Confirm your password" />
 
-                <button
-                  type="button"
-                  (click)="toggleConfirmPassword()"
-                >
+                <button type="button" (click)="toggleConfirmPassword()">
                   {{ showConfirmPassword ? 'Hide' : 'Show' }}
                 </button>
               </div>
@@ -356,10 +294,7 @@
 
         <!-- TERMS -->
         <label class="terms">
-          <input
-            type="checkbox"
-            formControlName="terms"
-          />
+          <input type="checkbox" formControlName="terms" />
 
           <span>
             I agree to the
@@ -369,24 +304,25 @@
           </span>
         </label>
 
-        <small
-          *ngIf="submitted && f['terms'].errors"
-          class="error terms-error"
-        >
+        <small *ngIf="submitted && f['terms'].errors" class="error terms-error">
           Please accept the Terms & Conditions
         </small>
 
-        <small *ngIf="registerError" class="error terms-error">
+        <!-- BUG 6 FIX: registerError was previously also using the
+             `terms-error` CSS class, which made API-level errors look
+             visually identical to the Terms checkbox error (wrong position,
+             potentially wrong styling). Moved to its own `api-error` class
+             so it can be styled distinctly (e.g. red box at form level). -->
+        <div *ngIf="registerError" class="login-error api-error">
+          <i class="fa-solid fa-circle-exclamation"></i>
           {{ registerError }}
-        </small>
+        </div>
 
 
         <!-- REGISTER BUTTON -->
-        <button
-          type="submit"
-          class="register-btn"
-          [disabled]="isLoading"
-        >
+        <!-- BUG 7 FIX: [disabled] uses isLoading only (not isSocialLoading)
+             so the submit button stays enabled while OAuth is open. -->
+        <button type="submit" class="register-btn" [disabled]="isLoading">
           <i class="fa-regular fa-user"></i>
           {{ isLoading ? 'Creating account…' : 'Register Account' }}
         </button>
@@ -399,19 +335,21 @@
 
 
         <!-- SOCIAL BUTTONS -->
+        <!-- BUG 7 FIX: social buttons use isSocialLoading so they are only
+             disabled while OAuth is in flight, not during normal registration. -->
         <div class="social-buttons">
 
-          <button type="button" (click)="socialLogin('google')" [disabled]="isLoading">
+          <button type="button" (click)="socialLogin('google')" [disabled]="isSocialLoading">
             <i class="fa-brands fa-google"></i>
             Google
           </button>
 
-          <button type="button" (click)="socialLogin('microsoft')" [disabled]="isLoading">
+          <button type="button" (click)="socialLogin('microsoft')" [disabled]="isSocialLoading">
             <i class="fa-brands fa-microsoft"></i>
             Microsoft
           </button>
 
-          <button type="button" (click)="socialLogin('apple')" [disabled]="isLoading">
+          <button type="button" (click)="socialLogin('apple')" [disabled]="isSocialLoading">
             <i class="fa-brands fa-apple"></i>
             Apple
           </button>
@@ -426,6 +364,67 @@
         </p>
 
       </form>
+
+      </ng-container>
+
+
+      <!-- WELCOME SCREEN (shown in place of the form after registration) -->
+      <div class="welcome-screen" *ngIf="registrationResult">
+
+        <div class="welcome-icon">
+          <i class="fa-solid fa-circle-check"></i>
+        </div>
+
+        <h1>Welcome to Scan2Print!</h1>
+
+        <p class="welcome-subtext">
+          Your print center has been registered successfully.
+        </p>
+
+        <div class="center-details">
+
+          <div class="center-detail-row">
+            <i class="fa-solid fa-shop"></i>
+            <div>
+              <span class="label">Print Center</span>
+              <span class="value">{{ registrationResult.printCenterName }}</span>
+            </div>
+          </div>
+
+          <div class="center-detail-row" *ngIf="registrationResult.address">
+            <i class="fa-solid fa-location-dot"></i>
+            <div>
+              <span class="label">Address</span>
+              <span class="value">{{ registrationResult.address }}</span>
+            </div>
+          </div>
+
+          <div class="center-detail-row" *ngIf="registrationResult.centerCode">
+            <i class="fa-solid fa-hashtag"></i>
+            <div>
+              <span class="label">Center Code</span>
+              <span class="value">{{ registrationResult.centerCode }}</span>
+            </div>
+          </div>
+
+        </div>
+
+        <div class="qr-preview" *ngIf="registrationResult.qrImage">
+          <img [src]="registrationResult.qrImage" alt="Print center QR code" />
+          <p>Customers scan this QR code to upload documents to your center.</p>
+
+          <button type="button" class="download-qr-btn" (click)="downloadQr()">
+            <i class="fa-solid fa-download"></i>
+            Download QR
+          </button>
+        </div>
+
+        <button type="button" class="register-btn" (click)="goToLogin()">
+          <i class="fa-solid fa-right-to-bracket"></i>
+          Login to Dashboard
+        </button>
+
+      </div>
 
     </div>
 

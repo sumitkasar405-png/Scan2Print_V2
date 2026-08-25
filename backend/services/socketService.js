@@ -80,7 +80,20 @@ async function closeSocketScaling() {
 }
 
 function emitToCenter(centerId, event, payload) {
-  if (io) io.to(centerRoom(centerId)).emit(event, payload);
+  if (!io) return;
+  io.to(centerRoom(centerId)).emit(event, payload);
+
+  // Keep the original colon-delimited events for existing clients while
+  // publishing the public real-time contract used by the Angular workflow.
+  const aliases = {
+    'upload:new': ['uploadCreated'],
+    'upload:updated': ['uploadUpdated'],
+    'upload:completed': ['uploadUpdated', 'printCompleted'],
+    'queue:updated': ['queueUpdated'],
+    'printer:status': ['printerStatus'],
+    'upload:deleted': ['fileDeleted'],
+  };
+  (aliases[event] || []).forEach((alias) => io.to(centerRoom(centerId)).emit(alias, payload));
 }
 
 function getIo() { return io; }

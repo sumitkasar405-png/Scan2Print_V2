@@ -1,4 +1,4 @@
-export type PrinterStatusValue = 'Online' | 'Offline' | 'Ready' | 'Printing' | 'Paused';
+export type PrinterStatusValue = 'Online' | 'Offline' | 'Ready' | 'Printing' | 'Paused' | 'Busy' | 'Error';
 
 export interface PrinterState {
   connected: boolean;

@@ -235,7 +235,15 @@
             <span>Remember Me</span>
           </label>
 
-          <button type="button" class="forgot-password" (click)="forgotPassword()">
+          <!-- BUG 3 FIX: tooltip hint added so users know to type their
+               email first before clicking Forgot Password. The old code
+               called window.prompt() as a fallback which blocks the UI. -->
+          <button
+            type="button"
+            class="forgot-password"
+            (click)="forgotPassword()"
+            title="Enter your email above, then click here"
+          >
             Forgot Password?
           </button>
 
@@ -253,6 +261,8 @@
 
 
         <!-- LOGIN BUTTON -->
+        <!-- BUG 7 FIX: only disabled during main login HTTP call (isLoading),
+             not during social login, so both paths stay independent. -->
         <button
           type="submit"
           class="login-btn"
@@ -275,19 +285,22 @@
 
 
         <!-- SOCIAL BUTTONS -->
+        <!-- BUG 7 FIX: social buttons use isSocialLoading instead of isLoading.
+             This means social buttons stay clickable while a normal login is
+             in progress, and the submit button stays enabled during OAuth. -->
         <div class="social-buttons">
 
-          <button type="button" (click)="socialLogin('google')" [disabled]="isLoading">
+          <button type="button" (click)="socialLogin('google')" [disabled]="isSocialLoading">
             <strong class="google">G</strong>
             Google
           </button>
 
-          <button type="button" (click)="socialLogin('microsoft')" [disabled]="isLoading">
+          <button type="button" (click)="socialLogin('microsoft')" [disabled]="isSocialLoading">
             <strong class="microsoft">⊞</strong>
             Microsoft
           </button>
 
-          <button type="button" (click)="socialLogin('apple')" [disabled]="isLoading">
+          <button type="button" (click)="socialLogin('apple')" [disabled]="isSocialLoading">
             <i class="fa-brands fa-apple"></i>
             Apple
           </button>

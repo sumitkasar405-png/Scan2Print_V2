@@ -18,6 +18,22 @@ function safeUploadPath(filePath) {
   return resolved.startsWith(`${uploadsRoot}${path.sep}`) ? resolved : null;
 }
 
+function relatedUploadArtifacts(upload) {
+  const source = safeUploadPath(upload?.filePath);
+  if (!source) return [];
+  const directory = path.dirname(source);
+  const stem = path.basename(source, path.extname(source));
+  // Preview/thumbnail generators use these colocated paths when enabled by a
+  // deployment. Delete only deterministic siblings of this upload; never
+  // glob an entire center directory during retention cleanup.
+  return [
+    source,
+    path.join(directory, `${stem}.thumb.png`),
+    path.join(directory, '_thumbnails', `${stem}.png`),
+    path.join(directory, '_tmp', `${stem}.tmp`),
+  ].map(safeUploadPath).filter(Boolean);
+}
+
 function scheduleDeleteJob(deleteJob) {
   const id = String(deleteJob._id);
   const existing = timers.get(id);
@@ -39,8 +55,7 @@ async function deleteUploadArtifact(deleteJob) {
   try {
     const upload = await PrintRequest.findById(claimed.uploadId);
     if (upload) {
-      const safePath = safeUploadPath(upload.filePath);
-      if (safePath) await removeFile(safePath);
+      await Promise.all(relatedUploadArtifacts(upload).map((filePath) => removeFile(filePath)));
       await Promise.all([
         PendingQueue.deleteOne({ uploadId: upload._id }),
         CompletedQueue.deleteOne({ uploadId: upload._id }),
