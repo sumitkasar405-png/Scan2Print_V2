@@ -1,10 +1,8 @@
 import { test, expect } from '@playwright/test';
 
-const BASE_URL = 'http://localhost:4200';
-
 test.describe('Scan2Print E2E Tests', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto(BASE_URL);
+    await page.goto('/');
     await page.waitForLoadState('networkidle');
   });
 
@@ -45,7 +43,7 @@ test.describe('Scan2Print E2E Tests', () => {
 test.describe('QR Code Flow', () => {
   test('Customer upload page accessible via QR link', async ({ page }) => {
     // Navigate directly to a test center upload page
-    await page.goto(`${BASE_URL}/s/TEST-CODE?qr=test-token`);
+    await page.goto('/s/TEST-CODE?qr=test-token');
     await page.waitForLoadState('networkidle');
     
     // Should show loading or error (since QR token is invalid)
@@ -57,7 +55,7 @@ test.describe('QR Code Flow', () => {
 test.describe('Responsive Design', () => {
   test('Mobile viewport - login page', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
-    await page.goto(BASE_URL);
+    await page.goto('/');
     await page.waitForLoadState('networkidle');
     
     await expect(page.locator('input[placeholder="Enter your email address"]')).toBeVisible();
@@ -66,7 +64,7 @@ test.describe('Responsive Design', () => {
 
   test('Tablet viewport - login page', async ({ page }) => {
     await page.setViewportSize({ width: 768, height: 1024 });
-    await page.goto(BASE_URL);
+    await page.goto('/');
     await page.waitForLoadState('networkidle');
     
     await expect(page.locator('input[placeholder="Enter your email address"]')).toBeVisible();
@@ -75,7 +73,7 @@ test.describe('Responsive Design', () => {
 
   test('Desktop viewport - login page', async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
-    await page.goto(BASE_URL);
+    await page.goto('/');
     await page.waitForLoadState('networkidle');
     
     await expect(page.locator('input[placeholder="Enter your email address"]')).toBeVisible();
@@ -86,7 +84,7 @@ test.describe('Responsive Design', () => {
 test.describe('Navigation', () => {
   test('Logout redirects to login', async ({ page }) => {
     // First login would be needed, but we can test the logout URL
-    await page.goto(`${BASE_URL}/logout`);
+    await page.goto('/logout');
     await expect(page).toHaveURL(/.*login/);
   });
 });

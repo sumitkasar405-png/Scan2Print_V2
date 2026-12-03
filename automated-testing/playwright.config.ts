@@ -3,10 +3,10 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
   testDir: './tests',
 
-  timeout: 30000,
+  timeout: 60000,
 
   expect: {
-    timeout: 5000
+    timeout: 10000
   },
 
   fullyParallel: true,
@@ -17,7 +17,7 @@ export default defineConfig({
   ],
 
   use: {
-    baseURL: 'http://localhost:4200',
+    baseURL: 'https://scan2-print-v2.vercel.app',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
     trace: 'retain-on-failure'

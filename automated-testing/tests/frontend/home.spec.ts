@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 test('Scan2Print frontend should load successfully', async ({ page }) => {
 
     // Open Scan2Print application
-    const response = await page.goto('http://localhost:4200/');
+    const response = await page.goto('/');
 
     // Check server response
     expect(response).not.toBeNull();
@@ -12,7 +12,7 @@ test('Scan2Print frontend should load successfully', async ({ page }) => {
     expect(response!.status()).toBeLessThan(400);
 
     // Check application URL
-    await expect(page).toHaveURL(/localhost:4200/);
+    await expect(page).toHaveURL(/scan2-print-v2\.vercel\.app/);
 
     // Check login page is visible - use placeholder text since labels don't have proper 'for' attributes
     await expect(page.locator('input[placeholder="Enter your email address"]')).toBeVisible();
