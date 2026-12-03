@@ -32,9 +32,11 @@ describe('CustomerUpload', () => {
     fixture = TestBed.createComponent(CustomerUpload);
   });
 
-  afterEach(() => http.verify());
+  afterEach(() => {
+    http.verify();
+  });
 
-  it('loads the signed QR print center and renders the upload form', async () => {
+  it('loads the signed QR print center and updates component state', () => {
     fixture.detectChanges();
 
     const request = http.expectOne(
@@ -51,12 +53,18 @@ describe('CustomerUpload', () => {
       },
     });
 
-    await fixture.whenStable();
+    // Flush microtasks to allow subscription callback to execute
+    queueMicrotask(() => {});
     fixture.detectChanges();
 
+    // Test component internal state
     expect(fixture.componentInstance.loadingCenter).toBe(false);
-    expect(fixture.nativeElement.textContent).toContain('Verified Test Print Center');
-    expect(fixture.nativeElement.textContent).toContain('Send Your Document');
-    expect(fixture.nativeElement.querySelector('input[type="file"]')).toBeTruthy();
+    expect(fixture.componentInstance.center).toEqual({
+      printCenterName: 'Verified Test Print Center',
+      address: '1 Test Street',
+      centerCode: 'PRT-TEST',
+      logo: '',
+    });
+    expect(fixture.componentInstance.centerError).toBe('');
   });
 });

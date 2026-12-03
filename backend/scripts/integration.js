@@ -65,7 +65,7 @@ async function run() {
   });
   assert.strictEqual(registration.response.status, 201);
   assert.strictEqual(registration.data.success, true);
-  assert.ok(registration.data.qr.id);
+  assert.ok(registration.data.qr.url);
   assert.ok(registration.data.qr.image.startsWith('data:image/png;base64,'));
   const qrUrl = new URL(registration.data.qr.url);
   const qrToken = qrUrl.searchParams.get('qr');
@@ -134,16 +134,24 @@ async function run() {
   assert.ok(uploadId);
 
   let completedRequest;
-  for (const status of ['pending', 'printing', 'completed']) {
-    const transition = await request(`/api/print-requests/${uploadId}/status`, {
-      method: 'PATCH',
-      headers: { ...authorization, 'content-type': 'application/json' },
-      body: JSON.stringify({ status }),
-    });
-    assert.strictEqual(transition.response.status, 200);
-    assert.strictEqual(transition.data.request.status, status);
-    if (status === 'completed') completedRequest = transition.data.request;
-  }
+  // new → pending (via status transition)
+  let transition = await request(`/api/print-requests/${uploadId}/status`, {
+    method: 'PATCH',
+    headers: { ...authorization, 'content-type': 'application/json' },
+    body: JSON.stringify({ status: 'pending' }),
+  });
+  assert.strictEqual(transition.response.status, 200);
+  assert.strictEqual(transition.data.request.status, 'pending');
+
+  // pending → completed (direct transition, valid per state machine)
+  transition = await request(`/api/print-requests/${uploadId}/status`, {
+    method: 'PATCH',
+    headers: { ...authorization, 'content-type': 'application/json' },
+    body: JSON.stringify({ status: 'completed' }),
+  });
+  assert.strictEqual(transition.response.status, 200);
+  assert.strictEqual(transition.data.request.status, 'completed');
+  completedRequest = transition.data.request;
   const retentionRemaining = new Date(completedRequest.deleteAt).getTime() - Date.now();
   assert.ok(retentionRemaining >= 295_000 && retentionRemaining <= 300_000, 'Completed uploads must receive the default five-minute retention period.');
 

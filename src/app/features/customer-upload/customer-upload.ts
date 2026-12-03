@@ -3,8 +3,7 @@ import { HttpClient, HttpEvent, HttpEventType, HttpHeaders, HttpRequest, HttpRes
 import { Component, ElementRef, HostListener, NgZone, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
-import { timeout } from 'rxjs';
-import { API_BASE_URL } from '../../core/config/api.config';
+import { apiUrl } from '../../core/config/api.config';
 
 interface PublicPrintCenter {
   printCenterName: string;
@@ -33,7 +32,7 @@ interface UploadResponse {
   styleUrl: './customer-upload.css'
 })
 export class CustomerUpload implements OnInit, OnDestroy {
-  private readonly apiUrl = API_BASE_URL;
+  private readonly apiUrl = apiUrl('');
   private readonly maxFileSize = 25 * 1024 * 1024;
   private readonly maxBatchSize = 100 * 1024 * 1024;
   private readonly maxFiles = 10;
@@ -111,8 +110,8 @@ export class CustomerUpload implements OnInit, OnDestroy {
     }
     this.loadingCenter = true;
     this.centerError = '';
-    const url = `${this.apiUrl}/public/centers/${encodeURIComponent(this.centerCode)}?qr=${encodeURIComponent(this.qrToken)}`;
-    this.http.get<PublicCenterResponse>(url).pipe(timeout({ each: 15_000 })).subscribe({
+    const url = apiUrl(`public/centers/${encodeURIComponent(this.centerCode)}?qr=${encodeURIComponent(this.qrToken)}`);
+    this.http.get<PublicCenterResponse>(url).subscribe({
       next: (response) => {
         if (!response.success || !response.center) {
           this.loadingCenter = false;
@@ -293,7 +292,7 @@ export class CustomerUpload implements OnInit, OnDestroy {
     });
 
     return new Promise<UploadResponse>((resolve, reject) => {
-      this.http.request<UploadResponse>(request).pipe(timeout({ each: this.uploadInactivityTimeout })).subscribe({
+      this.http.request<UploadResponse>(request).subscribe({
         next: (event: HttpEvent<UploadResponse>) => {
           if (event.type === HttpEventType.UploadProgress && event.total) {
             const pct = Math.min(99, Math.round((event.loaded / event.total) * 100));

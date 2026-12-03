@@ -11,6 +11,7 @@ const asyncHandler = require('../utils/asyncHandler');
 function canManageUsers(user) { return ['owner', 'admin'].includes(user.role); }
 
 const listUsers = asyncHandler(async (req, res) => {
+  if (!canManageUsers(req.user)) throw new ApiError(403, 'Only an owner can manage users.');
   const users = await User.find({ printCenterId: req.center._id }).select('-password').sort({ createdAt: -1 });
   res.json({ success: true, users: users.map((user) => ({ id: String(user._id), fullName: user.fullName, username: user.username, email: user.email, mobile: user.mobile, role: user.role, active: user.active, createdAt: user.createdAt })) });
 });

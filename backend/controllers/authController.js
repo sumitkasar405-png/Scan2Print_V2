@@ -86,15 +86,10 @@ const registerUser = asyncHandler(async (req, res) => {
     throw err;
   }
 
-  const qrResult = await generateQRCode(user._id, centerCode).catch(() => null);
-
-  // serializeCenter() expects a PrintCenter document (with a `.name` field) —
-  // not the raw User document, which stores it as `printCenterName`. Passing
-  // `user` alone here made `center.name` resolve to undefined, so the
-  // registration response silently dropped `printCenterName` (the Welcome
-  // screen then showed a blank Print Center name even though address and
-  // centerCode, which do exist directly on the User doc, showed fine).
+  // Create or get the PrintCenter first so the QR code is associated with the correct centerId
   const center = await getCenterForUser(user);
+
+  const qrResult = await generateQRCode(center._id, centerCode).catch(() => null);
 
   res.status(201).json({
     success: true,
