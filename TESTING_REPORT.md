@@ -380,12 +380,12 @@ $ cd automated-testing && npx playwright test
 ### Bug Fixes
 - `backend/controllers/authController.js` - QR code centerId fix (line order)
 - `backend/controllers/adminController.js` - Added RBAC check to listUsers
-- `src/app/features/customer-upload/customer-upload.ts` - Removed timeout, fixed API URL
+- `src/app/features/customer-upload/customer-upload.ts` - **PERMANENT FIX**: Fixed QR code loading stuck issue - added proper timeout handling, route parameter change detection, RxJS cleanup with takeUntil, and error handling
 - `backend/scripts/integration.js` - Fixed test expectations and API flow
 - `backend/scripts/security-test.js` - Fixed duplicate const declarations syntax
 
 ### Test Improvements
-- `src/app/features/customer-upload/customer-upload.spec.ts` - Fixed API_BASE_URL, async handling
+- `src/app/features/customer-upload/customer-upload.spec.ts` - Fixed API_BASE_URL, async handling, updated for route param subscriptions
 
 ### Test Infrastructure
 - `backend/scripts/security-test.js` - **New** - 8 comprehensive security test suites

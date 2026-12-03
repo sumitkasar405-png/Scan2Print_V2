@@ -1,8 +1,9 @@
 import { CommonModule } from '@angular/common';
 import { HttpClient, HttpEvent, HttpEventType, HttpHeaders, HttpRequest, HttpResponse } from '@angular/common/http';
-import { Component, ElementRef, HostListener, NgZone, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { Component, ElementRef, HostListener, NgZone, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
+import { Subject, takeUntil, timeout, catchError, of } from 'rxjs';
 import { apiUrl } from '../../core/config/api.config';
 
 interface PublicPrintCenter {
@@ -38,11 +39,15 @@ export class CustomerUpload implements OnInit, OnDestroy {
   private readonly maxFiles = 10;
   private readonly uploadInactivityTimeout = 180_000;
   private readonly allowedExtensions = new Set(['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png']);
+  private readonly centerLoadTimeout = 15_000; // 15 second timeout for center loading
 
   // Smooth progress animation
   private smoothProgressTimer?: ReturnType<typeof setInterval>;
   private targetProgress = 0;
   displayProgress = 0;
+
+  // Destroy subject for cleanup
+  private readonly destroy$ = new Subject<void>();
 
   @ViewChild('fileInput') private fileInput?: ElementRef<HTMLInputElement>;
 
@@ -68,13 +73,25 @@ export class CustomerUpload implements OnInit, OnDestroy {
   errorMessage = '';
   uploadDone = false;
 
-  constructor(
-    private readonly route: ActivatedRoute,
-    private readonly http: HttpClient,
-    private readonly zone: NgZone,
-  ) {}
+  private readonly route = inject(ActivatedRoute);
+  private readonly http = inject(HttpClient);
+  private readonly zone = inject(NgZone);
 
   ngOnInit(): void {
+    // Handle initial load
+    this.handleRouteParams();
+
+    // Handle route parameter changes (e.g., scanning different QR codes without full reload)
+    this.route.paramMap.pipe(takeUntil(this.destroy$)).subscribe(() => {
+      this.handleRouteParams();
+    });
+
+    this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe(() => {
+      this.handleRouteParams();
+    });
+  }
+
+  private handleRouteParams(): void {
     const centerCode = this.route.snapshot.paramMap.get('centerCode');
     if (!centerCode) {
       this.loadingCenter = false;
@@ -87,6 +104,8 @@ export class CustomerUpload implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
     this.stopSmoothProgress();
   }
 
@@ -111,7 +130,20 @@ export class CustomerUpload implements OnInit, OnDestroy {
     this.loadingCenter = true;
     this.centerError = '';
     const url = apiUrl(`public/centers/${encodeURIComponent(this.centerCode)}?qr=${encodeURIComponent(this.qrToken)}`);
-    this.http.get<PublicCenterResponse>(url).subscribe({
+    
+    this.http.get<PublicCenterResponse>(url).pipe(
+      timeout({ each: this.centerLoadTimeout }),
+      catchError((error) => {
+        if (error.name === 'TimeoutError') {
+          throw new Error('The print center is taking too long to respond. Check your connection and try again.');
+        }
+        if (error.status === 0) {
+          throw new Error('Internet connection lost. Reconnect and scan the QR code again.');
+        }
+        throw new Error(error.error?.message || 'Invalid or unavailable QR code.');
+      }),
+      takeUntil(this.destroy$)
+    ).subscribe({
       next: (response) => {
         if (!response.success || !response.center) {
           this.loadingCenter = false;
@@ -128,11 +160,7 @@ export class CustomerUpload implements OnInit, OnDestroy {
       },
       error: (error: any) => {
         this.loadingCenter = false;
-        this.centerError = error?.name === 'TimeoutError'
-          ? 'The print center is taking too long to respond. Check your connection and try again.'
-          : error?.status === 0
-            ? 'Internet connection lost. Reconnect and scan the QR code again.'
-            : error?.error?.message || 'Invalid or unavailable QR code.';
+        this.centerError = error?.message || 'Invalid or unavailable QR code.';
       }
     });
   }
@@ -292,7 +320,9 @@ export class CustomerUpload implements OnInit, OnDestroy {
     });
 
     return new Promise<UploadResponse>((resolve, reject) => {
-      this.http.request<UploadResponse>(request).subscribe({
+      this.http.request<UploadResponse>(request).pipe(
+        takeUntil(this.destroy$)
+      ).subscribe({
         next: (event: HttpEvent<UploadResponse>) => {
           if (event.type === HttpEventType.UploadProgress && event.total) {
             const pct = Math.min(99, Math.round((event.loaded / event.total) * 100));
