@@ -3,6 +3,8 @@
   "outputDirectory": "dist/Scan2Print/browser",
   "framework": "angular",
   "rewrites": [
+    { "source": "/api/(.*)", "destination": "https://scan2print-backend-g1ni.onrender.com/api/$1" },
+    { "source": "/socket.io/(.*)", "destination": "https://scan2print-backend-g1ni.onrender.com/socket.io/$1" },
     { "source": "/(.*)", "destination": "/index.html" }
   ],
   "headers": [
