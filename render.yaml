@@ -1,0 +1,48 @@
+services:
+  - type: web
+    name: scan2print-backend
+    runtime: node
+    repo: https://github.com/sumitkasar405-png/Scan2Print_V2
+    branch: main
+    rootDir: backend
+    buildCommand: npm ci
+    startCommand: node server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: QR_SIGNING_SECRET
+        generateValue: true
+      - key: PUBLIC_APP_URL
+        value: https://scan2print-v2.vercel.app
+      - key: FRONTEND_URL
+        value: https://scan2print-v2.vercel.app
+      - key: CORS_ORIGIN
+        value: https://scan2print-v2.vercel.app
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_SECURE
+        value: "false"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: MAIL_FROM
+        value: "Scan2Print <noreply@sumitkasar405.com>"
+      - key: BCRYPT_ROUNDS
+        value: "12"
+      - key: RATE_LIMIT_MAX
+        value: "2000"
+      - key: MAX_UPLOAD_BYTES
+        value: "26214400"
+      - key: MAX_UPLOAD_BATCH_BYTES
+        value: "104857600"
+    healthCheckPath: /api/health
+    autoDeploy: true
