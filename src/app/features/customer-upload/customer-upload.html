@@ -10,6 +10,16 @@
   <div class="state-card error-state" *ngIf="!loadingCenter && centerError">
     <h2>Invalid QR Code</h2>
     <p>{{ centerError }}</p>
+    <div class="error-actions" *ngIf="!centerLoadingRetrying">
+      <button type="button" class="send-button" (click)="loadPrintCenter()">
+        <span>Retry Loading</span>
+      </button>
+      <p class="error-hint">If the problem persists, please scan a new QR code from the print center.</p>
+    </div>
+    <div class="retrying-indicator" *ngIf="centerLoadingRetrying">
+      <div class="spinner"></div>
+      <p>Retrying connection... (Attempt {{ centerLoadingAttempt }} of {{ centerLoadingMaxAttempts }})</p>
+    </div>
   </div>
 
   <!-- ================= CUSTOMER UPLOAD ================= -->

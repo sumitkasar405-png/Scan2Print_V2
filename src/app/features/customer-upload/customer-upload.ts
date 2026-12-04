@@ -3,7 +3,7 @@ import { HttpClient, HttpEvent, HttpEventType, HttpHeaders, HttpRequest, HttpRes
 import { Component, ElementRef, HostListener, NgZone, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
-import { Subject, takeUntil, timeout, catchError, of } from 'rxjs';
+import { Subject, takeUntil, timeout, catchError, of, delay, switchMap, Observable } from 'rxjs';
 import { apiUrl } from '../../core/config/api.config';
 
 interface PublicPrintCenter {
@@ -39,7 +39,11 @@ export class CustomerUpload implements OnInit, OnDestroy {
   private readonly maxFiles = 10;
   private readonly uploadInactivityTimeout = 180_000;
   private readonly allowedExtensions = new Set(['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png']);
-  private readonly centerLoadTimeout = 15_000; // 15 second timeout for center loading
+  // Increased timeout to handle Render free-tier cold starts (can take 20-30s to wake up)
+  private readonly centerLoadTimeout = 45_000; // 45 second timeout for center loading
+  // Retry configuration for center loading (handles cold starts)
+  private readonly centerLoadMaxAttempts = 2;
+  private readonly centerLoadRetryDelay = 3_000; // 3 seconds between retries
 
   // Smooth progress animation
   private smoothProgressTimer?: ReturnType<typeof setInterval>;
@@ -56,6 +60,10 @@ export class CustomerUpload implements OnInit, OnDestroy {
   qrToken = '';
   loadingCenter = true;
   centerError = '';
+  // Track center loading state for retry UI
+  centerLoadingAttempt = 0;
+  centerLoadingMaxAttempts = 2;
+  centerLoadingRetrying = false;
   selectedFile: File | null = null;
   selectedFiles: File[] = [];
   copies = 1;
@@ -100,6 +108,7 @@ export class CustomerUpload implements OnInit, OnDestroy {
     }
     this.centerCode = centerCode;
     this.qrToken = this.route.snapshot.queryParamMap.get('qr')?.trim() || '';
+    this.centerLoadingAttempt = 0;
     this.loadPrintCenter();
   }
 
@@ -121,33 +130,70 @@ export class CustomerUpload implements OnInit, OnDestroy {
     if (this.uploading) this.retryMessage = 'Connection restored. Retrying safely…';
   }
 
-  private loadPrintCenter(): void {
+  loadPrintCenter(): void {
     if (!this.qrToken) {
       this.loadingCenter = false;
       this.centerError = 'This link is incomplete. Please scan the QR code displayed by the print center.';
       return;
     }
+
     this.loadingCenter = true;
     this.centerError = '';
+    this.centerLoadingRetrying = false;
     const url = apiUrl(`public/centers/${encodeURIComponent(this.centerCode)}?qr=${encodeURIComponent(this.qrToken)}`);
-    
-    this.http.get<PublicCenterResponse>(url).pipe(
-      timeout({ each: this.centerLoadTimeout }),
-      catchError((error) => {
-        if (error.name === 'TimeoutError') {
-          throw new Error('The print center is taking too long to respond. Check your connection and try again.');
+
+    const attemptLoad = (attempt: number): Observable<PublicCenterResponse | null> => {
+      this.centerLoadingAttempt = attempt;
+      this.centerLoadingRetrying = attempt > 1;
+      this.centerError = '';
+
+      return this.http.get<PublicCenterResponse>(url).pipe(
+        timeout({ each: this.centerLoadTimeout }),
+        catchError((error) => {
+          // Determine if we should retry
+          const isTimeout = error.name === 'TimeoutError';
+          const isNetworkError = error.status === 0;
+          const isServerError = error.status >= 500;
+          const isRetryable = isTimeout || isNetworkError || isServerError;
+          const canRetry = isRetryable && attempt < this.centerLoadMaxAttempts;
+
+          if (canRetry) {
+            // Return an observable that will retry after a delay
+            return of(null).pipe(
+              delay(this.centerLoadRetryDelay * attempt), // Exponential backoff
+              // Switch to a new attempt
+              switchMap(() => attemptLoad(attempt + 1))
+            );
+          }
+
+          // Format error message
+          let message = error.error?.message || 'Invalid or unavailable QR code.';
+          if (error.name === 'TimeoutError') {
+            message = 'The print center is taking too long to respond. This can happen when the server is waking up. Please try again.';
+          } else if (error.status === 0) {
+            message = 'Internet connection lost. Please check your connection and try again.';
+          } else if (error.status === 403) {
+            message = error.error?.message || 'QR code is invalid or expired. Please scan a valid QR code.';
+          } else if (error.status === 404) {
+            message = 'Print center not found. Please verify the QR code.';
+          } else if (error.status >= 500) {
+            message = 'The print center server is temporarily unavailable. Please try again in a moment.';
+          }
+          throw new Error(message);
+        }),
+        takeUntil(this.destroy$)
+      );
+    };
+
+    attemptLoad(1).subscribe({
+      next: (response: PublicCenterResponse | null) => {
+        if (!response) {
+          // Retry in progress, loading state maintained
+          return;
         }
-        if (error.status === 0) {
-          throw new Error('Internet connection lost. Reconnect and scan the QR code again.');
-        }
-        throw new Error(error.error?.message || 'Invalid or unavailable QR code.');
-      }),
-      takeUntil(this.destroy$)
-    ).subscribe({
-      next: (response) => {
         if (!response.success || !response.center) {
           this.loadingCenter = false;
-          this.centerError = response.message || 'Print center not found.';
+          this.centerError = response?.message || 'Print center not found.';
           return;
         }
         this.center = {
@@ -157,9 +203,11 @@ export class CustomerUpload implements OnInit, OnDestroy {
           logo: String(response.center.logo || ''),
         };
         this.loadingCenter = false;
+        this.centerLoadingRetrying = false;
       },
       error: (error: any) => {
         this.loadingCenter = false;
+        this.centerLoadingRetrying = false;
         this.centerError = error?.message || 'Invalid or unavailable QR code.';
       }
     });
