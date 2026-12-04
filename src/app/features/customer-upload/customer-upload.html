@@ -4,6 +4,12 @@
   <div class="state-card" *ngIf="loadingCenter">
     <h2>Loading Print Center...</h2>
     <p>Please wait.</p>
+    <div class="loading-progress" *ngIf="centerLoadingRetrying">
+      <div class="spinner"></div>
+      <p>Waking up print center... (Attempt {{ centerLoadingAttempt }} of {{ centerLoadingMaxAttempts }})</p>
+      <p class="loading-hint">This may take a moment if the print center is waking up.</p>
+    </div>
+    <p class="loading-hint" *ngIf="!centerLoadingRetrying">This may take a moment if the print center is waking up.</p>
   </div>
 
   <!-- ================= CENTER ERROR ================= -->

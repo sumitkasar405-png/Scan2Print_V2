@@ -40,10 +40,10 @@ export class CustomerUpload implements OnInit, OnDestroy {
   private readonly uploadInactivityTimeout = 180_000;
   private readonly allowedExtensions = new Set(['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png']);
   // Increased timeout to handle Render free-tier cold starts (can take 20-30s to wake up)
-  private readonly centerLoadTimeout = 45_000; // 45 second timeout for center loading
+  private readonly centerLoadTimeout = 90_000; // 90 second timeout for center loading (handles Render cold starts)
   // Retry configuration for center loading (handles cold starts)
-  private readonly centerLoadMaxAttempts = 2;
-  private readonly centerLoadRetryDelay = 3_000; // 3 seconds between retries
+  private readonly centerLoadMaxAttempts = 3;
+  private readonly centerLoadRetryDelay = 5_000; // 5 seconds base delay, exponential backoff
 
   // Smooth progress animation
   private smoothProgressTimer?: ReturnType<typeof setInterval>;
