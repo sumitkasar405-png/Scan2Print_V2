@@ -400,7 +400,7 @@ export class CustomerUpload implements OnInit, OnDestroy {
     formData.append('instructions', this.instructions.trim());
     formData.append('qrToken', this.qrToken);
 
-    const request = new HttpRequest('POST', `${this.apiUrl}/print-requests`, formData, {
+    const request = new HttpRequest('POST', apiUrl('print-requests'), formData, {
       reportProgress: true,
       headers: new HttpHeaders({ 'Idempotency-Key': idempotencyKey }),
     });
