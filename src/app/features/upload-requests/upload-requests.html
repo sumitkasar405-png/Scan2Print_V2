@@ -176,39 +176,50 @@
   >
 
     <article
-      class="request-card"
+      class="request-card batch-card"
       *ngFor="
         let request of filteredRequests;
         trackBy: trackRequest
       "
     >
 
-      <!-- ================= FILE HEADER ================= -->
+      <!-- ================= BATCH HEADER ================= -->
 
-      <div class="request-header">
+      <div class="batch-header" (click)="toggleBatchExpansion(request)">
 
-        <div class="file-icon">
-          FILE
+        <div class="batch-icon">
+          <span *ngIf="isBatch(request)">📁</span>
+          <span *ngIf="!isBatch(request)">FILE</span>
         </div>
 
-        <div class="file-heading">
+        <div class="batch-heading">
 
           <h3>
             {{ getFileName(request) }}
+            <span *ngIf="isBatch(request)" class="file-count-badge">
+              ({{ request.fileCount || request.files?.length || 1 }} file{{ (request.fileCount || request.files?.length || 1) > 1 ? 's' : '' }})
+            </span>
           </h3>
 
           <p>
             {{ getFileSize(request) }}
+            <span *ngIf="isBatch(request)">
+              • Total: {{ getTotalBatchSize(request) }}
+            </span>
           </p>
 
         </div>
 
         <span class="new-badge" *ngIf="request.tokenNumber" style="margin-right: 6px;">
-          Token {{ request.tokenNumber }}{{ request.tokenSubIndex ? '.' + request.tokenSubIndex : '' }}
+          Token {{ request.tokenNumber }}
         </span>
 
         <span class="new-badge">
           NEW
+        </span>
+
+        <span class="expand-toggle" [class.expanded]="isBatchExpanded(request)">
+          ▼
         </span>
 
       </div>
@@ -230,103 +241,208 @@
       </div>
 
 
-      <!-- ================= REQUEST DETAILS ================= -->
+      <!-- ================= EXPANDABLE FILE LIST ================= -->
 
-      <div class="request-details">
+      <div class="batch-files" *ngIf="isBatch(request) && isBatchExpanded(request)">
 
-        <div class="detail-item">
-          <span>Copies</span>
-          <strong>{{ request.copies || 1 }}</strong>
+        <div class="file-list-header">
+          <span>Files in this batch ({{ request.files?.length || 0 }})</span>
+          <span class="batch-actions">
+            <button 
+              type="button" 
+              class="batch-action-btn" 
+              (click)="acceptRequest(request)"
+              [disabled]="isProcessing(request)">
+              Accept All
+            </button>
+            <button 
+              type="button" 
+              class="batch-action-btn print-all" 
+              (click)="printRequest(request)"
+              [disabled]="isProcessing(request)">
+              Print All
+            </button>
+          </span>
         </div>
 
-        <div class="detail-item">
-          <span>Color Mode</span>
-          <strong>{{ getColorMode(request) }}</strong>
-        </div>
+        <div class="file-list">
+          <div 
+            class="file-item" 
+            *ngFor="let file of request.files; let i = index; trackBy: trackByIndex"
+          >
 
-        <div class="detail-item">
-          <span>Paper Size</span>
-          <strong>{{ request.paperSize || 'A4' }}</strong>
-        </div>
+            <div class="file-item-info">
+              <div class="file-item-icon">
+                {{ getFileIcon(file) }}
+              </div>
+              <div class="file-item-details">
+                <h4>{{ file.originalFileName }}</h4>
+                <div class="file-item-meta">
+                  <span>{{ formatFileSize(file.fileSize) }}</span>
+                  <span class="dot-separator"></span>
+                  <span>{{ file.colorMode === 'color' ? 'Color' : 'B&W' }}</span>
+                  <span class="dot-separator"></span>
+                  <span>{{ file.copies }} cop{{ file.copies === 1 ? 'y' : 'ies' }}</span>
+                  <span class="dot-separator"></span>
+                  <span>{{ file.paperSize }}</span>
+                  <span class="dot-separator"></span>
+                  <span>{{ file.printSide === 'double' ? 'Duplex' : 'Simplex' }}</span>
+                </div>
+              </div>
+            </div>
 
-        <div class="detail-item">
-          <span>Print Side</span>
-          <strong>{{ getPrintSide(request) }}</strong>
+            <div class="file-item-actions">
+              <button
+                type="button"
+                class="view-button small"
+                [disabled]="isProcessing(request)"
+                (click)="viewDocument(request, i)"
+              >
+                View
+              </button>
+              <button
+                type="button"
+                class="accept-button small"
+                [disabled]="isProcessing(request)"
+                (click)="acceptRequest(request)"
+              >
+                Accept
+              </button>
+              <button
+                type="button"
+                class="accept-button small print-btn"
+                [disabled]="isProcessing(request)"
+                (click)="printRequest(request, i)"
+              >
+                Print
+              </button>
+            </div>
+
+          </div>
+
         </div>
 
       </div>
 
+      <!-- ================= SINGLE FILE DETAILS (for non-batch) ================= -->
 
-      <!-- ================= INSTRUCTIONS ================= -->
+      <div class="single-file-details" *ngIf="!isBatch(request)">
 
-      <div
-        class="instructions"
-        *ngIf="request.instructions"
-      >
+        <!-- ================= CUSTOMER INFORMATION ================= -->
 
-        <span>Printing Instructions</span>
-
-        <p>{{ request.instructions }}</p>
-
-      </div>
-
-
-      <!-- ================= CREATED DATE ================= -->
-
-      <p class="request-date">
-        Received: {{ getRequestTime(request) }}
-      </p>
-
-
-      <!-- ================= ACTIONS ================= -->
-
-      <div class="request-actions">
-
-        <button
-          type="button"
-          class="view-button"
-          [disabled]="isProcessing(request)"
-          (click)="viewDocument(request)"
+        <div
+          class="customer-information"
+          *ngIf="request.customerName"
         >
-          View Document
-        </button>
 
-        <button
-          type="button"
-          class="accept-button"
-          [disabled]="isProcessing(request)"
-          (click)="acceptRequest(request)"
-        >
-          <span *ngIf="!isProcessing(request)">Accept Request</span>
-          <span *ngIf="isProcessing(request)">Accepting...</span>
-        </button>
+          <span>Customer</span>
 
-        <button
-          type="button"
-          class="accept-button"
-          [disabled]="isProcessing(request)"
-          (click)="printRequest(request)"
-        >
-          Print
-        </button>
+          <strong>
+            {{ request.customerName }}
+          </strong>
 
-        <button
-          type="button"
-          class="view-button"
-          [disabled]="isProcessing(request)"
-          (click)="rejectRequest(request)"
-        >
-          Reject
-        </button>
+        </div>
 
-        <button
-          type="button"
-          class="view-button delete-button"
-          [disabled]="isProcessing(request)"
-          (click)="deleteRequest(request)"
+
+        <!-- ================= REQUEST DETAILS ================= -->
+
+        <div class="request-details">
+
+          <div class="detail-item">
+            <span>Copies</span>
+            <strong>{{ request.copies || 1 }}</strong>
+          </div>
+
+          <div class="detail-item">
+            <span>Color Mode</span>
+            <strong>{{ getColorMode(request) }}</strong>
+          </div>
+
+          <div class="detail-item">
+            <span>Paper Size</span>
+            <strong>{{ request.paperSize || 'A4' }}</strong>
+          </div>
+
+          <div class="detail-item">
+            <span>Print Side</span>
+            <strong>{{ getPrintSide(request) }}</strong>
+          </div>
+
+        </div>
+
+
+        <!-- ================= INSTRUCTIONS ================= -->
+
+        <div
+          class="instructions"
+          *ngIf="request.instructions"
         >
-          Delete
-        </button>
+
+          <span>Printing Instructions</span>
+
+          <p>{{ request.instructions }}</p>
+
+        </div>
+
+
+        <!-- ================= CREATED DATE ================= -->
+
+        <p class="request-date">
+          Received: {{ getRequestTime(request) }}
+        </p>
+
+
+        <!-- ================= ACTIONS ================= -->
+
+        <div class="request-actions">
+
+          <button
+            type="button"
+            class="view-button"
+            [disabled]="isProcessing(request)"
+            (click)="viewDocument(request, 0)"
+          >
+            View Document
+          </button>
+
+          <button
+            type="button"
+            class="accept-button"
+            [disabled]="isProcessing(request)"
+            (click)="acceptRequest(request)"
+          >
+            <span *ngIf="!isProcessing(request)">Accept Request</span>
+            <span *ngIf="isProcessing(request)">Accepting...</span>
+          </button>
+
+          <button
+            type="button"
+            class="accept-button"
+            [disabled]="isProcessing(request)"
+            (click)="printRequest(request, 0)"
+          >
+            Print
+          </button>
+
+          <button
+            type="button"
+            class="view-button"
+            [disabled]="isProcessing(request)"
+            (click)="rejectRequest(request)"
+          >
+            Reject
+          </button>
+
+          <button
+            type="button"
+            class="view-button delete-button"
+            [disabled]="isProcessing(request)"
+            (click)="deleteRequest(request)"
+          >
+            Delete
+          </button>
+
+        </div>
 
       </div>
 

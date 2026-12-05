@@ -34,12 +34,16 @@ function uploadedFiles(req) {
 }
 
 function publicUploadReceipt(upload) {
+  // For backward compatibility, return first file receipt
+  // New API should use the full upload object with files array
+  const firstFile = upload.files && upload.files.length > 0 ? upload.files[0] : null;
   return {
     requestId: upload.requestId,
-    fileName: upload.originalFileName,
+    fileName: firstFile?.originalFileName || upload.originalFileName,
     status: upload.status,
     tokenNumber: upload.tokenNumber,
-    tokenSubIndex: upload.tokenSubIndex ?? null,
+    tokenSubIndex: firstFile?.fileIndex ?? upload.tokenSubIndex ?? null,
+    fileCount: upload.fileCount ?? 1,
   };
 }
 
@@ -105,45 +109,53 @@ function withHardTimeout(promise, ms, message) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-async function createOnePublicUpload({ file, key, center, activeQr, settings, tokenNumber, tokenSubIndex }) {
-  const existing = await PrintRequest.findOne({ centerId: center._id, idempotencyKey: key });
+/**
+ * Creates a single PrintRequest document with multiple files (batch upload)
+ * For backward compatibility, single-file uploads also work
+ */
+async function createBatchUpload({ files, batchKey, center, activeQr, settings, tokenNumber }) {
+  // Check if this batch was already processed (idempotency)
+  const existing = await PrintRequest.findOne({ centerId: center._id, idempotencyKey: batchKey });
   if (existing) {
-    // File was already processed, clean up the temp file
-    if (file.path) await fs.promises.unlink(file.path).catch(() => undefined);
+    // Clean up temp files
+    await Promise.all(files.map(file => file.path ? fs.promises.unlink(file.path).catch(() => undefined) : Promise.resolve()));
     return { upload: existing, created: false };
   }
 
-  let storagePath = null;
+  let storagePaths = [];
   const run = async () => {
-    const extension = fileExtension(file.originalname);
-    if (!await validateStoredFile(file.path, extension)) throw new ApiError(415, 'The uploaded file content does not match its declared type.');
-
-    // Read file buffer and upload to Supabase (or local fallback)
-    const fileBuffer = await fs.promises.readFile(file.path);
-    const { storagePath: sp, localPath, size, isSupabase } = await uploadFile(fileBuffer, center.shopId, file.originalname, canonicalMimeType(extension));
-    storagePath = sp;
+    // Process each file: validate, upload to storage, prepare file objects
+    const fileObjects = [];
     
-    // Clean up temp file after successful upload
-    await fs.promises.unlink(file.path).catch(() => undefined);
+    for (let index = 0; index < files.length; index++) {
+      const file = files[index];
+      const extension = fileExtension(file.originalname);
+      
+      // Validate file content matches declared type
+      if (!await validateStoredFile(file.path, extension)) {
+        throw new ApiError(415, `The uploaded file "${file.originalname}" content does not match its declared type.`);
+      }
 
-    const { sequence, value: requestId } = await nextPublicId('request', 'REQ');
-    let upload;
-    try {
-      upload = await PrintRequest.create({
-        centerId: center._id,
-        shopId: center.shopId,
-        requestId,
-        sequenceNumber: sequence,
-        tokenNumber,
-        tokenSubIndex,
-        idempotencyKey: key,
-        qrId: activeQr._id,
-        customerName: settings.customerName,
-        customerMobile: settings.customerMobile,
+      // Read file buffer and upload to Supabase (or local fallback)
+      const fileBuffer = await fs.promises.readFile(file.path);
+      const { storagePath: sp, localPath, size, isSupabase } = await uploadFile(
+        fileBuffer, 
+        center.shopId, 
+        file.originalname, 
+        canonicalMimeType(extension)
+      );
+      storagePaths.push(sp);
+      
+      // Clean up temp file after successful upload
+      await fs.promises.unlink(file.path).catch(() => undefined);
+
+      // Build file object with per-file settings (inherit from batch settings)
+      fileObjects.push({
+        fileIndex: index,
         originalFileName: file.originalname,
         storedFileName: path.basename(file.originalname),
-        filePath: storagePath,
-        storagePath: storagePath,
+        filePath: sp,
+        storagePath: sp,
         fileType: canonicalMimeType(extension),
         mimeType: canonicalMimeType(extension),
         extension,
@@ -158,11 +170,50 @@ async function createOnePublicUpload({ file, key, center, activeQr, settings, to
         pages: null,
         status: 'new',
       });
+    }
+
+    const { sequence, value: requestId } = await nextPublicId('request', 'REQ');
+    let upload;
+    
+    try {
+      upload = await PrintRequest.create({
+        centerId: center._id,
+        shopId: center.shopId,
+        requestId,
+        sequenceNumber: sequence,
+        tokenNumber,
+        tokenSubIndex: null, // Not used for batch uploads
+        idempotencyKey: batchKey,
+        qrId: activeQr._id,
+        customerName: settings.customerName,
+        customerMobile: settings.customerMobile,
+        files: fileObjects,
+        // Legacy single-file fields (for backward compatibility with existing code)
+        // These are populated from the first file for backward compatibility
+        originalFileName: fileObjects[0]?.originalFileName,
+        storedFileName: fileObjects[0]?.storedFileName,
+        filePath: fileObjects[0]?.filePath,
+        storagePath: fileObjects[0]?.storagePath,
+        fileType: fileObjects[0]?.fileType,
+        mimeType: fileObjects[0]?.mimeType,
+        extension: fileObjects[0]?.extension,
+        fileSize: fileObjects[0]?.fileSize,
+        copies: settings.copies,
+        colorMode: settings.colorMode,
+        paperSize: settings.paperSize,
+        printSide: settings.printSide,
+        orientation: settings.orientation,
+        priority: settings.priority,
+        instructions: settings.instructions,
+        pages: null,
+        status: 'new',
+      });
     } catch (error) {
       if (error?.code !== 11000) throw error;
-      const duplicate = await PrintRequest.findOne({ centerId: center._id, idempotencyKey: key });
+      const duplicate = await PrintRequest.findOne({ centerId: center._id, idempotencyKey: batchKey });
       if (!duplicate) throw error;
-      if (storagePath) await deleteFile(storagePath).catch(() => undefined);
+      // Clean up storage paths on duplicate
+      await Promise.all(storagePaths.map(sp => deleteFile(sp).catch(() => undefined)));
       return { upload: duplicate, created: false };
     }
 
@@ -184,8 +235,9 @@ async function createOnePublicUpload({ file, key, center, activeQr, settings, to
     );
   } catch (error) {
     if (error?.statusCode === 503) timedOut = true;
-    if (storagePath) await deleteFile(storagePath).catch(() => undefined);
-    await fs.promises.unlink(file.path).catch(() => undefined);
+    // Clean up storage paths on error
+    await Promise.all(storagePaths.map(sp => deleteFile(sp).catch(() => undefined)));
+    await Promise.all(files.map(file => file.path ? fs.promises.unlink(file.path).catch(() => undefined) : Promise.resolve()));
     throw error;
   }
 }
@@ -229,29 +281,25 @@ const createPrintRequest = asyncHandler(async (req, res) => {
     // confusing token numbers at the print counter.
     const tokenNumber = await nextTokenNumber(activeQr._id, getBusinessDateKey());
 
-    // Files are processed one at a time (not in parallel) so that
-    // sequenceNumber assignment follows the exact order the customer
-    // selected/queued the files in. Running these concurrently (the
-    // previous Promise.allSettled(files.map(...)) approach) let whichever
-    // file's DB write finished first "win" the lower number, which could
-    // scramble the customer's intended file order.
-    const results = [];
-    for (let index = 0; index < files.length; index += 1) {
-      const file = files[index];
-      const key = files.length === 1 ? batchKey : `${batchKey}:${index + 1}`;
-      const tokenSubIndex = files.length > 1 ? index + 1 : null;
-      // eslint-disable-next-line no-await-in-loop
-      const result = await createOnePublicUpload({ file, key, center, activeQr, settings, tokenNumber, tokenSubIndex });
-      results.push(result);
-    }
-    const createdCount = results.filter((result) => result.created).length;
-    const receipts = results.map((result) => publicUploadReceipt(result.upload));
-    res.status(createdCount ? 201 : 200).json({
+    // Create a SINGLE PrintRequest document with all files in the batch
+    const result = await createBatchUpload({ 
+      files, 
+      batchKey, 
+      center, 
+      activeQr, 
+      settings, 
+      tokenNumber 
+    });
+    
+    const receipt = publicUploadReceipt(result.upload);
+    res.status(result.created ? 201 : 200).json({
       success: true,
-      message: createdCount ? `${createdCount === 1 ? 'File' : `${createdCount} files`} sent to the print center successfully.` : 'This upload was already received.',
+      message: result.created 
+        ? `${files.length === 1 ? 'File' : `${files.length} files`} sent to the print center successfully.` 
+        : 'This upload was already received.',
       printCenter: { centerCode: center.centerCode, printCenterName: center.name },
-      printRequest: receipts[0],
-      printRequests: receipts,
+      printRequest: receipt,
+      printRequests: [receipt],
     });
   } catch (error) {
     await Promise.all(files.map((file) => removeFile(file.path).catch(() => undefined)));
@@ -307,21 +355,37 @@ const updatePrintRequestStatus = asyncHandler(async (req, res) => {
 const getPrintRequestDocument = asyncHandler(async (req, res) => {
   const request = await PrintRequest.findOne({ _id: req.params.id, centerId: centerScope(req) });
   if (!request) throw new ApiError(404, 'Print request not found.');
+
+  // Support multi-file batches: allow specifying fileIndex query parameter
+  // Default to 0 for backward compatibility (first file / legacy single-file)
+  const fileIndex = Math.max(0, Number.parseInt(req.query.fileIndex, 10) || 0);
+  
+  // Get the specific file (uses virtual allFiles which handles both legacy and multi-file)
+  const files = request.allFiles;
+  if (!files.length) {
+    throw new ApiError(404, 'No files found in this request.');
+  }
+  
+  if (fileIndex >= files.length) {
+    throw new ApiError(404, `File index ${fileIndex} not found. This request has ${files.length} file(s).`);
+  }
+  
+  const file = files[fileIndex];
   
   // Support both legacy local file paths and new Supabase storage paths
-  let storagePath = request.storagePath;
-  if (!storagePath && request.filePath?.startsWith('supabase://')) {
-    storagePath = request.filePath.replace('supabase://', '');
+  let storagePath = file.storagePath;
+  if (!storagePath && file.filePath?.startsWith('supabase://')) {
+    storagePath = file.filePath.replace('supabase://', '');
   }
   
   if (!storagePath) {
     // Fallback to legacy local file path for backward compatibility
-    const filePath = path.resolve(request.filePath || '');
+    const filePath = path.resolve(file.filePath || '');
     if (!filePath.startsWith(`${uploadsRoot}${path.sep}`) || !fs.existsSync(filePath)) {
       throw new ApiError(404, 'Document file not found.');
     }
-    res.type(canonicalMimeType(request.extension || fileExtension(request.originalFileName)));
-    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(request.originalFileName)}`);
+    res.type(canonicalMimeType(file.extension || fileExtension(file.originalFileName)));
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(file.originalFileName)}`);
     return res.sendFile(filePath);
   }
   
@@ -338,18 +402,21 @@ const deletePrintRequest = asyncHandler(async (req, res) => {
   if (!request) throw new ApiError(404, 'Print request not found.');
   if (request.status === 'printing') throw new ApiError(409, 'A printing request cannot be deleted.');
   
-  // Delete from Supabase Storage if storagePath exists
-  let storagePath = request.storagePath;
-  if (!storagePath && request.filePath?.startsWith('supabase://')) {
-    storagePath = request.filePath.replace('supabase://', '');
+  // Delete all files from storage (both legacy single-file and new multi-file batches)
+  const files = request.allFiles;
+  for (const file of files) {
+    let storagePath = file.storagePath;
+    if (!storagePath && file.filePath?.startsWith('supabase://')) {
+      storagePath = file.filePath.replace('supabase://', '');
+    }
+    if (storagePath) {
+      await deleteFile(storagePath).catch((error) => console.error('Supabase delete failed:', error.message));
+    }
+    
+    // Also clean up legacy local file if it exists
+    const filePath = path.resolve(file.filePath || '');
+    if (filePath.startsWith(`${uploadsRoot}${path.sep}`)) await removeFile(filePath);
   }
-  if (storagePath) {
-    await deleteFile(storagePath).catch((error) => console.error('Supabase delete failed:', error.message));
-  }
-  
-  // Also clean up legacy local file if it exists
-  const filePath = path.resolve(request.filePath || '');
-  if (filePath.startsWith(`${uploadsRoot}${path.sep}`)) await removeFile(filePath);
   
   await Promise.all([
     PendingQueue.deleteOne({ uploadId: request._id }),

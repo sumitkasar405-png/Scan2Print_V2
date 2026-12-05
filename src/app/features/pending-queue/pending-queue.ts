@@ -40,6 +40,9 @@ export class PendingQueue implements OnInit, OnDestroy {
   private subscription = new Subscription();
   private waitingTimer?: ReturnType<typeof setInterval>;
 
+  // Batch expansion state
+  expandedBatchIds: Set<string> = new Set();
+
   // ================= PDF VIEWER STATE (Secure In-App Modal) =================
   viewerOpen = false;
   viewerLoading = false;
@@ -118,18 +121,18 @@ export class PendingQueue implements OnInit, OnDestroy {
   // ================= VIEW DOCUMENT (Secure In-App Modal) =================
   // Opens the document inside an in-app viewer instead of a real browser
   // tab, so the native PDF toolbar (Save / Download / Print) is hidden.
-  viewRequest(request: PrintRequest): void {
+  viewRequest(request: PrintRequest, fileIndex?: number): void {
     if (!request.id) { this.notifications.error('Invalid print request'); return; }
 
     this.viewerOpen = true;
     this.viewerLoading = true;
-    this.viewerFileName = request.fileName || 'Document';
+    this.viewerFileName = this.getFileName(request, fileIndex);
     this.viewerUrl = null;
     this.cdr.detectChanges();
 
     this.revokeViewerBlob();
 
-    this.requests.getDocument(request.id).subscribe({
+    this.requests.getDocument(request.id, fileIndex).subscribe({
       next: (fileBlob) => {
         const pdfBlob = new Blob([fileBlob], { type: 'application/pdf' });
         const blobUrl = URL.createObjectURL(pdfBlob);
@@ -170,18 +173,18 @@ export class PendingQueue implements OnInit, OnDestroy {
     this.activeMenuId = this.activeMenuId === requestId ? null : requestId;
   }
 
-  downloadFile(request: PrintRequest): void {
+  downloadFile(request: PrintRequest, fileIndex?: number): void {
     this.activeMenuId = null;
     if (!this.canDownload()) {
       this.notifications.info('Downloads are disabled by this center\'s browser privacy preference.');
       return;
     }
-    this.requests.getDocument(request.id).subscribe({
+    this.requests.getDocument(request.id, fileIndex).subscribe({
       next: (fileBlob) => {
         const url = URL.createObjectURL(fileBlob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = request.fileName;
+        link.download = this.getFileName(request, fileIndex);
         link.click();
         URL.revokeObjectURL(url);
       },
@@ -194,7 +197,7 @@ export class PendingQueue implements OnInit, OnDestroy {
     return !!centerId && !this.settings.getForCenter(centerId).preventFileDownload;
   }
 
-  async printRequest(request: PrintRequest): Promise<void> {
+  async printRequest(request: PrintRequest, fileIndex?: number): Promise<void> {
     const centerId = this.auth.activeCenterId;
     if (!centerId) return;
     // Sends the job straight to the detected OS printer via the backend
@@ -210,5 +213,66 @@ export class PendingQueue implements OnInit, OnDestroy {
     const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = 'scan2print-pending-queue.csv'; link.click(); URL.revokeObjectURL(link.href);
   }
 
+  // ================= HELPER METHODS FOR MULTI-FILE BATCHES =================
+
+  isBatch(request: PrintRequest): boolean {
+    return !!(request.isBatch || (request.files && request.files.length > 1));
+  }
+
+  getFileName(request: PrintRequest, fileIndex?: number): string {
+    if (fileIndex !== undefined && request.files && request.files[fileIndex]) {
+      return request.files[fileIndex].originalFileName;
+    }
+    return request.fileName || request.originalFileName || 'Document';
+  }
+
+  getFileCount(request: PrintRequest): number {
+    return request.fileCount ?? (request.files?.length ?? 1);
+  }
+
+  getTotalBatchSize(request: PrintRequest): string {
+    if (!this.isBatch(request)) {
+      return this.formatFileSize(request.fileSize);
+    }
+    const totalSize = (request.files || []).reduce((sum, file) => sum + (file.fileSize || 0), 0);
+    return this.formatFileSize(totalSize);
+  }
+
+  getFileIcon(file: any): string {
+    const ext = file.extension?.toLowerCase() || file.originalFileName?.split('.').pop()?.toLowerCase() || '';
+    if (['pdf'].includes(ext)) return '📄';
+    if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'].includes(ext)) return '🖼️';
+    if (['doc', 'docx'].includes(ext)) return '📝';
+    if (['xls', 'xlsx', 'csv'].includes(ext)) return '📊';
+    if (['ppt', 'pptx'].includes(ext)) return '📽️';
+    if (['txt', 'md', 'rtf'].includes(ext)) return '📃';
+    if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) return '📦';
+    return '📄';
+  }
+
   logout(): void { this.auth.logout(); this.router.navigate(['/login']); }
+
+  // ================= FORMAT FILE SIZE =================
+
+  formatFileSize(size: number): string {
+    if (!size)              { return '0 KB'; }
+    if (size < 1024)        { return `${size} B`; }
+    if (size < 1024 * 1024) { return `${(size / 1024).toFixed(1)} KB`; }
+    return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  // ================= BATCH EXPANSION =================
+
+  toggleBatchExpansion(request: PrintRequest): void {
+    const requestId = this.getRequestId(request);
+    if (this.expandedBatchIds.has(requestId)) {
+      this.expandedBatchIds.delete(requestId);
+    } else {
+      this.expandedBatchIds.add(requestId);
+    }
+  }
+
+  getRequestId(request: PrintRequest): string {
+    return String(request._id || request.id || request.requestId || '');
+  }
 }

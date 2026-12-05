@@ -57,12 +57,16 @@ export class PrintRequestService {
     });
   }
 
-  getDocumentUrl(requestId: string): string {
-    return `${this.apiUrl}/${encodeURIComponent(requestId)}/document`;
+  getDocumentUrl(requestId: string, fileIndex?: number): string {
+    const baseUrl = `${this.apiUrl}/${encodeURIComponent(requestId)}/document`;
+    if (fileIndex !== undefined && fileIndex > 0) {
+      return `${baseUrl}?fileIndex=${fileIndex}`;
+    }
+    return baseUrl;
   }
 
-  getDocument(requestId: string): Observable<Blob> {
-    return this.http.get(this.getDocumentUrl(requestId), { responseType: 'blob' });
+  getDocument(requestId: string, fileIndex?: number): Observable<Blob> {
+    return this.http.get(this.getDocumentUrl(requestId, fileIndex), { responseType: 'blob' });
   }
 
   deletePrintRequest(requestId: string): Observable<{ success: boolean; message: string }> {

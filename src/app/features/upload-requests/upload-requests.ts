@@ -27,7 +27,8 @@ import {
 } from '../../core/services/print-request.service';
 
 import {
-  PrintRequest
+  PrintRequest,
+  PrintRequestFile
 } from '../../core/models/print-request.model';
 import { PrinterService } from '../../core/services/printer.service';
 import { RealtimeService } from '../../core/services/realtime.service';
@@ -92,6 +93,11 @@ export class UploadRequests
   // ================= CENTER =================
 
   centerId: string = '';
+
+
+  // ================= BATCH EXPANSION STATE =================
+
+  expandedBatchIds: Set<string> = new Set();
 
 
   // ================= PDF VIEWER STATE =================
@@ -230,15 +236,37 @@ export class UploadRequests
     this.filteredRequests = this.requests.filter(r =>
       this.getFileName(r).toLowerCase().includes(term) ||
       (r.customerName || '').toLowerCase().includes(term) ||
-      this.getRequestId(r).toLowerCase().includes(term)
+      this.getRequestId(r).toLowerCase().includes(term) ||
+      // Also search in batch files
+      (r.files?.some(f => f.originalFileName.toLowerCase().includes(term)) ?? false)
     );
 
   }
 
 
+  // ================= BATCH EXPANSION =================
+
+  toggleBatchExpansion(request: PrintRequest): void {
+    const requestId = this.getRequestId(request);
+    if (this.expandedBatchIds.has(requestId)) {
+      this.expandedBatchIds.delete(requestId);
+    } else {
+      this.expandedBatchIds.add(requestId);
+    }
+  }
+
+  isBatchExpanded(request: PrintRequest): boolean {
+    return this.expandedBatchIds.has(this.getRequestId(request));
+  }
+
+  isBatch(request: PrintRequest): boolean {
+    return !!request.isBatch || !!(request.files && request.files.length > 1);
+  }
+
+
   // ================= VIEW DOCUMENT (Secure In-App Modal) =================
 
-  viewDocument(request: PrintRequest): void {
+  viewDocument(request: PrintRequest, fileIndex: number = 0): void {
 
     const requestId = this.getRequestId(request);
 
@@ -250,14 +278,15 @@ export class UploadRequests
     // Open modal immediately in loading state
     this.viewerOpen    = true;
     this.viewerLoading = true;
-    this.viewerFileName = this.getFileName(request);
+    this.viewerFileName = this.getFileName(request, fileIndex);
     this.viewerUrl     = null;
     this.cdr.detectChanges();
 
     // Revoke any previous blob URL to free memory
     this.revokeViewerBlob();
 
-    this.printRequestService.getDocument(requestId).subscribe({
+    // Pass fileIndex for multi-file batches
+    this.printRequestService.getDocument(requestId, fileIndex).subscribe({
 
       next: (file) => {
 
@@ -429,7 +458,7 @@ export class UploadRequests
   }
 
 
-  async printRequest(request: PrintRequest): Promise<void> {
+  async printRequest(request: PrintRequest, fileIndex?: number): Promise<void> {
 
     const requestId = this.getRequestId(request);
     if (!requestId) return;
@@ -485,23 +514,38 @@ export class UploadRequests
 
   // ================= GET FILE NAME =================
 
-  getFileName(request: PrintRequest): string {
-
+  getFileName(request: PrintRequest, fileIndex?: number): string {
+    // For batch uploads, use the specific file's name
+    if (fileIndex !== undefined && request.files && request.files[fileIndex]) {
+      return request.files[fileIndex].originalFileName;
+    }
     return (
       request.originalFileName ||
       request.fileName ||
       'Document'
     );
-
   }
 
 
   // ================= GET FILE SIZE =================
 
-  getFileSize(request: PrintRequest): string {
-
+  getFileSize(request: PrintRequest, fileIndex?: number): string {
+    if (fileIndex !== undefined && request.files && request.files[fileIndex]) {
+      return this.formatFileSize(request.files[fileIndex].fileSize);
+    }
     return this.formatFileSize(request.fileSize);
 
+  }
+
+
+  // ================= GET TOTAL BATCH SIZE =================
+
+  getTotalBatchSize(request: PrintRequest): string {
+    if (!request.files || request.files.length === 0) {
+      return this.formatFileSize(request.fileSize);
+    }
+    const totalSize = request.files.reduce((sum, file) => sum + (file.fileSize || 0), 0);
+    return this.formatFileSize(totalSize);
   }
 
 
@@ -519,8 +563,10 @@ export class UploadRequests
 
   // ================= GET COLOR MODE =================
 
-  getColorMode(request: PrintRequest): string {
-
+  getColorMode(request: PrintRequest, fileIndex?: number): string {
+    if (fileIndex !== undefined && request.files && request.files[fileIndex]) {
+      return request.files[fileIndex].colorMode === 'color' ? 'Color' : 'Black & White';
+    }
     return request.colorMode === 'color' ? 'Color' : 'Black & White';
 
   }
@@ -528,8 +574,10 @@ export class UploadRequests
 
   // ================= GET PRINT SIDE =================
 
-  getPrintSide(request: PrintRequest): string {
-
+  getPrintSide(request: PrintRequest, fileIndex?: number): string {
+    if (fileIndex !== undefined && request.files && request.files[fileIndex]) {
+      return request.files[fileIndex].printSide === 'double' ? 'Double Side' : 'Single Side';
+    }
     return request.printSide === 'double' ? 'Double Side' : 'Single Side';
 
   }
@@ -561,6 +609,26 @@ export class UploadRequests
   trackRequest = (index: number, request: PrintRequest): string => {
     return this.getRequestId(request) || String(index);
   };
+
+
+  // ================= TRACK BY INDEX (for file lists) =================
+
+  trackByIndex = (index: number): number => index;
+
+
+  // ================= GET FILE ICON =================
+
+  getFileIcon(file: PrintRequestFile): string {
+    const ext = file.extension?.toLowerCase() || '';
+    if (['pdf'].includes(ext)) return '📄';
+    if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'].includes(ext)) return '🖼️';
+    if (['doc', 'docx'].includes(ext)) return '📝';
+    if (['xls', 'xlsx', 'csv'].includes(ext)) return '📊';
+    if (['ppt', 'pptx'].includes(ext)) return '📽️';
+    if (['txt', 'md', 'rtf'].includes(ext)) return '📃';
+    if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) return '📦';
+    return '📄';
+  }
 
 
   // ================= CLEAR SUCCESS =================

@@ -20,6 +20,39 @@ export type Priority =
 
 // ================= PRINT REQUEST MODEL =================
 
+// Individual file within a batch upload
+export interface PrintRequestFile {
+  _id: string;
+  fileIndex: number;
+  originalFileName: string;
+  storedFileName: string;
+  filePath?: string;
+  storagePath?: string;
+  fileType: string;
+  mimeType: string;
+  extension: string;
+  fileSize: number;
+  copies: number;
+  colorMode: string;
+  paperSize: string;
+  printSide: string;
+  orientation: string;
+  priority: Priority;
+  pages: number;
+  instructions: string;
+  status: PrintRequestStatus;
+  printedBy: string;
+  printerId?: string;
+  printerName: string;
+  printerJobId?: string;
+  printStartedAt?: string;
+  printTimeSeconds: number;
+  rejectionReason: string;
+  completedAt?: string;
+  deleteAt?: string;
+  acceptedAt?: string;
+}
+
 export interface PrintRequest {
 
   // ================= DATABASE =================
@@ -123,5 +156,17 @@ export interface PrintRequest {
   completedAt: string | null;
 
   deleteAt: string | null;
+
+
+  // ================= MULTI-FILE BATCH SUPPORT =================
+
+  // Array of files for multi-file batch uploads
+  files?: PrintRequestFile[];
+
+  // Total number of files in this request
+  fileCount?: number;
+
+  // Whether this is a multi-file batch
+  isBatch?: boolean;
 
 }

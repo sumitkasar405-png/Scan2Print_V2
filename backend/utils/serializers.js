@@ -1,6 +1,40 @@
 function serializeUpload(upload) {
   const item = upload.toObject ? upload.toObject() : upload;
   const id = String(item._id);
+  
+  // Serialize files array for multi-file batches
+  const files = (item.files || []).map((file, index) => ({
+    _id: String(file._id),
+    fileIndex: index,
+    originalFileName: file.originalFileName,
+    storedFileName: file.storedFileName,
+    filePath: file.filePath,
+    storagePath: file.storagePath,
+    fileType: file.fileType,
+    mimeType: file.mimeType,
+    extension: file.extension,
+    fileSize: file.fileSize,
+    copies: file.copies,
+    colorMode: file.colorMode,
+    paperSize: file.paperSize,
+    printSide: file.printSide,
+    orientation: file.orientation,
+    priority: file.priority,
+    pages: file.pages,
+    instructions: file.instructions,
+    status: file.status,
+    printedBy: file.printedBy,
+    printerId: file.printerId ? String(file.printerId) : null,
+    printerName: file.printerName,
+    printerJobId: file.printerJobId ? String(file.printerJobId) : null,
+    printStartedAt: file.printStartedAt,
+    printTimeSeconds: file.printTimeSeconds,
+    rejectionReason: file.rejectionReason,
+    completedAt: file.completedAt,
+    deleteAt: file.deleteAt,
+    acceptedAt: file.acceptedAt,
+  }));
+  
   return {
     ...item,
     _id: id,
@@ -19,6 +53,10 @@ function serializeUpload(upload) {
     fileData: null,
     filePath: undefined,
     storedFileName: undefined,
+    // New fields for multi-file support
+    files: files,
+    fileCount: files.length,
+    isBatch: files.length > 1,
   };
 }
 
