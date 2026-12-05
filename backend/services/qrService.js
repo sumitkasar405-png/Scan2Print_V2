@@ -3,13 +3,18 @@ const { randomUUID } = require('crypto');
 const QRCodeRecord = require('../models/QRCode');
 const PrintCenter = require('../models/PrintCenter');
 const { signQrPayload, hashToken } = require('../utils/crypto');
+const { publicUploadUrl } = require('../utils/publicUrl');
 
 async function createPermanentQr(center) {
   const qrId = randomUUID();
   const issuedAt = Date.now();
   const payload = { shopId: center.shopId, centerId: String(center._id), qrId, issuedAt, expiresAt: null };
   const signedToken = signQrPayload(payload);
-  const publicUrl = `${center.uploadUrl}?qr=${encodeURIComponent(signedToken)}`;
+  // Always use the current public URL from environment variables, not the stored uploadUrl
+  // This ensures QR codes work across different networks (mobile data, different WiFi, etc.)
+  const centerCode = center.centerCode || center.shopId;
+  const currentUploadUrl = publicUploadUrl(centerCode);
+  const publicUrl = `${currentUploadUrl}?qr=${encodeURIComponent(signedToken)}`;
   const dataUrl = await QRCode.toDataURL(publicUrl, { errorCorrectionLevel: 'H', margin: 2, width: 500 });
   return QRCodeRecord.create({
     centerId: center._id, qrId, permanentKey: 'primary', tokenHash: hashToken(signedToken), issuedAt: new Date(issuedAt), dataUrl, publicUrl, expiresAt: null,

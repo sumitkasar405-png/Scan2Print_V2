@@ -1,5 +1,5 @@
 const QRCode = require('../models/QRCode');
-const { getOrCreatePermanentQr } = require('../services/qrService');
+const { getOrCreatePermanentQr, createPermanentQr, attachQrToCenter } = require('../services/qrService');
 const { recordAudit } = require('../services/auditService');
 const ApiError = require('../utils/apiError');
 const asyncHandler = require('../utils/asyncHandler');
@@ -12,9 +12,12 @@ const getCurrentQr = asyncHandler(async (req, res) => {
 });
 
 const regenerateQr = asyncHandler(async (req, res) => {
-  const qr = await getOrCreatePermanentQr(req.center);
-  await recordAudit(req, { centerId: req.center._id, action: 'qr.checked', entityType: 'QRCode', entityId: qr._id });
-  res.json({ success: true, message: 'Your permanent QR code is unchanged.', qr: serializeQr(qr) });
+  // Actually regenerate the QR code with the current public URL
+  // This ensures QR codes work across different networks (mobile data, different WiFi, etc.)
+  const newQr = await createPermanentQr(req.center);
+  await attachQrToCenter(req.center, newQr);
+  await recordAudit(req, { centerId: req.center._id, action: 'qr.regenerated', entityType: 'QRCode', entityId: newQr._id });
+  res.json({ success: true, message: 'QR code regenerated with current public URL.', qr: serializeQr(newQr) });
 });
 
 const updateQr = asyncHandler(async (req, res) => {
