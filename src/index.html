@@ -9,8 +9,6 @@
 </head>
 <body>
   <app-root></app-root>
-  <!-- Served by the Scan2Print API. Keeping it same-origin works through the
-       Angular development proxy and the production reverse proxy alike. -->
-  <script src="/socket.io/socket.io.js"></script>
+  <!-- Socket.IO client script is loaded dynamically by RealtimeService only for authenticated dashboard pages -->
 </body>
 </html>

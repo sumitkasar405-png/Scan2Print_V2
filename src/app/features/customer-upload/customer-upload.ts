@@ -3,7 +3,7 @@ import { HttpClient, HttpEvent, HttpEventType, HttpHeaders, HttpRequest, HttpRes
 import { Component, ElementRef, HostListener, NgZone, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
-import { Subject, takeUntil, timeout, catchError, of, delay, switchMap, Observable } from 'rxjs';
+import { Subject, takeUntil, timeout, catchError, of, delay, switchMap, Observable, combineLatest } from 'rxjs';
 import { apiUrl } from '../../core/config/api.config';
 
 interface PublicPrintCenter {
@@ -84,18 +84,30 @@ export class CustomerUpload implements OnInit, OnDestroy {
   private readonly route = inject(ActivatedRoute);
   private readonly http = inject(HttpClient);
   private readonly zone = inject(NgZone);
+  
+  // Simple in-memory cache for center data (key: centerCode:qrToken)
+  private readonly centerCache = new Map<string, PublicPrintCenter>();
 
   ngOnInit(): void {
-    // Handle initial load
+    // Handle initial load once
     this.handleRouteParams();
 
     // Handle route parameter changes (e.g., scanning different QR codes without full reload)
-    this.route.paramMap.pipe(takeUntil(this.destroy$)).subscribe(() => {
-      this.handleRouteParams();
-    });
-
-    this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe(() => {
-      this.handleRouteParams();
+    // Use combineLatest to avoid duplicate calls when both params change together
+    combineLatest([
+      this.route.paramMap.pipe(takeUntil(this.destroy$)),
+      this.route.queryParamMap.pipe(takeUntil(this.destroy$)),
+    ]).subscribe(([params, queryParams]) => {
+      const centerCode = params.get('centerCode');
+      const qrToken = queryParams.get('qr')?.trim() || '';
+      
+      // Only reload if centerCode or qrToken actually changed
+      if (centerCode !== this.centerCode || qrToken !== this.qrToken) {
+        this.centerCode = centerCode || '';
+        this.qrToken = qrToken;
+        this.centerLoadingAttempt = 0;
+        this.loadPrintCenter();
+      }
     });
   }
 
@@ -134,6 +146,16 @@ export class CustomerUpload implements OnInit, OnDestroy {
     if (!this.qrToken) {
       this.loadingCenter = false;
       this.centerError = 'This link is incomplete. Please scan the QR code displayed by the print center.';
+      return;
+    }
+
+    // Check cache first - if we have valid cached data, use it immediately
+    const cacheKey = `${this.centerCode}:${this.qrToken}`;
+    const cachedCenter = this.centerCache.get(cacheKey);
+    if (cachedCenter) {
+      this.center = cachedCenter;
+      this.loadingCenter = false;
+      this.centerLoadingRetrying = false;
       return;
     }
 
@@ -196,12 +218,15 @@ export class CustomerUpload implements OnInit, OnDestroy {
           this.centerError = response?.message || 'Print center not found.';
           return;
         }
-        this.center = {
+        const centerData: PublicPrintCenter = {
           printCenterName: String(response.center.printCenterName || 'Scan2Print Center'),
           address: String(response.center.address || ''),
           centerCode: String(response.center.centerCode || this.centerCode),
           logo: String(response.center.logo || ''),
         };
+        // Cache the successful response
+        this.centerCache.set(cacheKey, centerData);
+        this.center = centerData;
         this.loadingCenter = false;
         this.centerLoadingRetrying = false;
       },

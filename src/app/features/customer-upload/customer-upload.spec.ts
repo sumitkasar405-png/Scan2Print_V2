@@ -42,20 +42,17 @@ describe('CustomerUpload', () => {
   it('loads the signed QR print center and updates component state', () => {
     fixture.detectChanges();
 
-    // Handle multiple requests (paramMap and queryParamMap subscriptions both trigger)
-    const requests = http.match(`${API_BASE_URL}/public/centers/PRT-TEST?qr=signed-test-token`);
-    expect(requests.length).toBe(3);
-    requests.forEach((request) => {
-      expect(request.request.method).toBe('GET');
-      request.flush({
-        success: true,
-        center: {
-          printCenterName: 'Verified Test Print Center',
-          address: '1 Test Street',
-          centerCode: 'PRT-TEST',
-          logo: '',
-        },
-      });
+    // Should only make ONE request now (fixed duplicate API calls)
+    const request = http.expectOne(`${API_BASE_URL}/public/centers/PRT-TEST?qr=signed-test-token`);
+    expect(request.request.method).toBe('GET');
+    request.flush({
+      success: true,
+      center: {
+        printCenterName: 'Verified Test Print Center',
+        address: '1 Test Street',
+        centerCode: 'PRT-TEST',
+        logo: '',
+      },
     });
 
     // Flush microtasks to allow subscription callback to execute

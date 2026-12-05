@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { BehaviorSubject, Subject } from 'rxjs';
+import { BehaviorSubject, Subject, from, switchMap, catchError, of } from 'rxjs';
 import { API_BASE_URL } from '../config/api.config';
 import { AuthService } from './auth.service';
 
@@ -29,6 +29,8 @@ export class RealtimeService {
   private activeCenterId = '';
   private readonly eventsSubject = new Subject<RealtimeEvent>();
   private readonly connectedSubject = new BehaviorSubject(false);
+  private socketScriptLoaded = false;
+  private socketScriptLoading = false;
 
   readonly events$ = this.eventsSubject.asObservable();
   readonly connected$ = this.connectedSubject.asObservable();
@@ -41,10 +43,52 @@ export class RealtimeService {
     });
   }
 
-  private connect(): void {
-    if (this.socket || typeof window === 'undefined' || !window.io) return;
+  /** Dynamically load Socket.IO client script only when needed */
+  private loadSocketScript(): Promise<void> {
+    if (this.socketScriptLoaded || typeof window === 'undefined' || window.io) {
+      this.socketScriptLoaded = true;
+      return Promise.resolve();
+    }
+    if (this.socketScriptLoading) {
+      // Wait for existing load to complete
+      return new Promise((resolve) => {
+        const checkInterval = setInterval(() => {
+          if (this.socketScriptLoaded || window.io) {
+            clearInterval(checkInterval);
+            this.socketScriptLoaded = true;
+            resolve();
+          }
+        }, 50);
+      });
+    }
+    this.socketScriptLoading = true;
+    return new Promise((resolve) => {
+      const script = document.createElement('script');
+      script.src = '/socket.io/socket.io.js';
+      script.async = true;
+      script.onload = () => {
+        this.socketScriptLoaded = true;
+        this.socketScriptLoading = false;
+        resolve();
+      };
+      script.onerror = () => {
+        this.socketScriptLoading = false;
+        console.warn('Failed to load Socket.IO script, real-time features unavailable');
+        resolve();
+      };
+      document.head.appendChild(script);
+    });
+  }
+
+  private async connect(): Promise<void> {
+    if (this.socket || typeof window === 'undefined') return;
     const token = this.auth.getToken();
     if (!token) return;
+    
+    // Load Socket.IO script on demand
+    await this.loadSocketScript();
+    if (!window.io) return;
+
     const api = new URL(API_BASE_URL, window.location.origin);
     this.socket = window.io(api.origin, {
       path: '/socket.io', auth: { token }, transports: ['websocket', 'polling'],
