@@ -43,7 +43,10 @@ describe('CustomerUpload', () => {
     fixture.detectChanges();
 
     // Should only make ONE request now (fixed duplicate API calls)
-    const request = http.expectOne(`${API_BASE_URL}/public/centers/PRT-TEST?qr=signed-test-token`);
+    // URL includes cache-busting timestamp: /api/public/centers/PRT-TEST?qr=signed-test-token&_=123456789
+    const request = http.expectOne((req) => 
+      req.url.startsWith(`${API_BASE_URL}/public/centers/PRT-TEST?qr=signed-test-token`)
+    );
     expect(request.request.method).toBe('GET');
     request.flush({
       success: true,

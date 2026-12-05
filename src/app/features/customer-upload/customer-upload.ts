@@ -3,7 +3,7 @@ import { HttpClient, HttpEvent, HttpEventType, HttpHeaders, HttpRequest, HttpRes
 import { Component, ElementRef, HostListener, NgZone, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
-import { Subject, takeUntil, timeout, catchError, of, delay, switchMap, Observable, combineLatest } from 'rxjs';
+import { Subject, takeUntil, timeout, catchError, of, delay, switchMap, Observable, combineLatest, finalize, race, timer, throwError } from 'rxjs';
 import { apiUrl } from '../../core/config/api.config';
 
 interface PublicPrintCenter {
@@ -162,15 +162,29 @@ export class CustomerUpload implements OnInit, OnDestroy {
     this.loadingCenter = true;
     this.centerError = '';
     this.centerLoadingRetrying = false;
-    const url = apiUrl(`public/centers/${encodeURIComponent(this.centerCode)}?qr=${encodeURIComponent(this.qrToken)}`);
+    // Add cache-busting timestamp to prevent stale cached responses
+    const url = apiUrl(`public/centers/${encodeURIComponent(this.centerCode)}?qr=${encodeURIComponent(this.qrToken)}&_=${Date.now()}`);
 
     const attemptLoad = (attempt: number): Observable<PublicCenterResponse | null> => {
       this.centerLoadingAttempt = attempt;
       this.centerLoadingRetrying = attempt > 1;
       this.centerError = '';
 
-      return this.http.get<PublicCenterResponse>(url).pipe(
-        timeout({ each: this.centerLoadTimeout }),
+      // Use race between HTTP request and timer for reliable timeout
+      // This works even when the connection stalls (no response ever arrives)
+      const httpRequest$ = this.http.get<PublicCenterResponse>(url).pipe(
+        takeUntil(this.destroy$)
+      );
+      
+      const timeout$ = timer(this.centerLoadTimeout).pipe(
+        switchMap(() => throwError(() => {
+          const error = new Error('timeout');
+          error.name = 'TimeoutError';
+          return error;
+        }))
+      );
+
+      return race(httpRequest$, timeout$).pipe(
         catchError((error) => {
           // Determine if we should retry
           const isTimeout = error.name === 'TimeoutError';
@@ -202,8 +216,7 @@ export class CustomerUpload implements OnInit, OnDestroy {
             message = 'The print center server is temporarily unavailable. Please try again in a moment.';
           }
           throw new Error(message);
-        }),
-        takeUntil(this.destroy$)
+        })
       );
     };
 
