@@ -13,5 +13,12 @@
 // page itself was reachable through the frontend on `:4200`.
 export const API_BASE_URL = '/api';
 
+// WebSocket/Socket.IO backend URL - in production this should be the Render backend directly
+// because Vercel doesn't reliably proxy WebSocket connections.
+// Set via environment variable at build time: VITE_WS_BACKEND_URL
+export const WS_BACKEND_URL = (typeof process !== 'undefined' && process.env?.['VITE_WS_BACKEND_URL'])
+  ? process.env['VITE_WS_BACKEND_URL']
+  : '/api'; // fallback to same-origin (works in dev via proxy)
+
 export const apiUrl = (path: string): string =>
   `${API_BASE_URL}/${path.replace(/^\/+/, '')}`;

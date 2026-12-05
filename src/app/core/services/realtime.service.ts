@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 import { BehaviorSubject, Subject, from, switchMap, catchError, of } from 'rxjs';
-import { API_BASE_URL } from '../config/api.config';
+import { API_BASE_URL, WS_BACKEND_URL } from '../config/api.config';
 import { AuthService } from './auth.service';
 
 interface RealtimeSocket {
@@ -63,8 +63,12 @@ export class RealtimeService {
     }
     this.socketScriptLoading = true;
     return new Promise((resolve) => {
+      // Load Socket.IO client from the WebSocket backend URL
+      const wsUrl = WS_BACKEND_URL.startsWith('http') 
+        ? WS_BACKEND_URL 
+        : `${window.location.origin}${WS_BACKEND_URL}`;
       const script = document.createElement('script');
-      script.src = '/socket.io/socket.io.js';
+      script.src = `${wsUrl.replace(/\/$/, '')}/socket.io/socket.io.js`;
       script.async = true;
       script.onload = () => {
         this.socketScriptLoaded = true;
@@ -89,8 +93,13 @@ export class RealtimeService {
     await this.loadSocketScript();
     if (!window.io) return;
 
-    const api = new URL(API_BASE_URL, window.location.origin);
-    this.socket = window.io(api.origin, {
+    // Use dedicated WebSocket backend URL (Render backend directly)
+    // Vercel rewrites don't reliably proxy WebSocket connections
+    const wsUrl = WS_BACKEND_URL.startsWith('http') 
+      ? WS_BACKEND_URL 
+      : `${window.location.origin}${WS_BACKEND_URL}`;
+    
+    this.socket = window.io(wsUrl, {
       path: '/socket.io', auth: { token }, transports: ['websocket', 'polling'],
       reconnection: true, reconnectionAttempts: Infinity, reconnectionDelay: 1_000,
       reconnectionDelayMax: 10_000, timeout: 10_000,
