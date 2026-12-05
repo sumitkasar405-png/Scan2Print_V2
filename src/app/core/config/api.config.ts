@@ -16,9 +16,24 @@ export const API_BASE_URL = '/api';
 // WebSocket/Socket.IO backend URL - in production this should be the Render backend directly
 // because Vercel doesn't reliably proxy WebSocket connections.
 // Set via environment variable at build time: VITE_WS_BACKEND_URL
-export const WS_BACKEND_URL = (typeof process !== 'undefined' && process.env?.['VITE_WS_BACKEND_URL'])
-  ? process.env['VITE_WS_BACKEND_URL']
-  : '/api'; // fallback to same-origin (works in dev via proxy)
+// For local development, falls back to same-origin /api (works via proxy.conf.json)
+// For production on Vercel, uses Render backend directly (bypasses Vercel WebSocket proxy issues)
+export const WS_BACKEND_URL = (() => {
+  // Check for explicit build-time env var
+  if (typeof process !== 'undefined' && process.env?.['VITE_WS_BACKEND_URL']) {
+    return process.env['VITE_WS_BACKEND_URL'];
+  }
+  // Detect production (Vercel) vs development at runtime
+  if (typeof window !== 'undefined') {
+    const hostname = window.location.hostname;
+    // Production: on Vercel domain (not localhost)
+    if (hostname !== 'localhost' && hostname !== '127.0.0.1') {
+      return 'https://scan2print-backend-g1ni.onrender.com';
+    }
+  }
+  // Development: use same-origin /api (proxied to localhost:5000 via proxy.conf.json)
+  return '/api';
+})();
 
 export const apiUrl = (path: string): string =>
   `${API_BASE_URL}/${path.replace(/^\/+/, '')}`;
