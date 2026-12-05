@@ -39,11 +39,11 @@ export class CustomerUpload implements OnInit, OnDestroy {
   private readonly maxFiles = 10;
   private readonly uploadInactivityTimeout = 180_000;
   private readonly allowedExtensions = new Set(['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png']);
-  // Increased timeout to handle Render free-tier cold starts (can take 20-30s to wake up)
-  private readonly centerLoadTimeout = 90_000; // 90 second timeout for center loading (handles Render cold starts)
+  // Reduced timeout for better UX - 30s per attempt with retries handles Render cold starts
+  private readonly centerLoadTimeout = 30_000; // 30 second timeout per attempt
   // Retry configuration for center loading (handles cold starts)
   private readonly centerLoadMaxAttempts = 3;
-  private readonly centerLoadRetryDelay = 5_000; // 5 seconds base delay, exponential backoff
+  private readonly centerLoadRetryDelay = 3_000; // 3 seconds base delay, exponential backoff
 
   // Smooth progress animation
   private smoothProgressTimer?: ReturnType<typeof setInterval>;
@@ -163,7 +163,7 @@ export class CustomerUpload implements OnInit, OnDestroy {
     this.centerError = '';
     this.centerLoadingRetrying = false;
     // Add cache-busting timestamp to prevent stale cached responses
-    const url = apiUrl(`public/centers/${encodeURIComponent(this.centerCode)}?qr=${encodeURIComponent(this.qrToken)}&_=${Date.now()}`);
+    const url = this.publicCenterUrl();
 
     const attemptLoad = (attempt: number): Observable<PublicCenterResponse | null> => {
       this.centerLoadingAttempt = attempt;
@@ -249,6 +249,23 @@ export class CustomerUpload implements OnInit, OnDestroy {
         this.centerError = error?.message || 'Invalid or unavailable QR code.';
       }
     });
+  }
+
+  /**
+   * Vercel's same-origin rewrite can leave a request pending when the Render
+   * service is waking up. The public endpoint already supports CORS, so use
+   * the backend directly in production. Keep the relative URL locally so the
+   * Angular dev proxy remains useful.
+   */
+  private publicCenterUrl(): string {
+    const path = `public/centers/${encodeURIComponent(this.centerCode)}?qr=${encodeURIComponent(this.qrToken)}&_=${Date.now()}`;
+    if (typeof window !== 'undefined') {
+      const hostname = window.location.hostname;
+      if (hostname !== 'localhost' && hostname !== '127.0.0.1') {
+        return `https://scan2print-backend-g1ni.onrender.com/api/${path}`;
+      }
+    }
+    return apiUrl(path);
   }
 
   onFileSelected(event: Event): void {
