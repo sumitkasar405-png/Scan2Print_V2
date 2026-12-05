@@ -68,6 +68,11 @@ const printRequestSchema = new mongoose.Schema(
       required: true
     },
 
+    storagePath: {
+      type: String,
+      default: null
+    },
+
     fileType: {
       type: String,
       required: true

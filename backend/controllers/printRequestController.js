@@ -7,7 +7,7 @@ const DeleteJob = require('../models/DeleteJob');
 const QRCode = require('../models/QRCode');
 const { nextPublicId, nextTokenNumber } = require('../utils/ids');
 const { getBusinessDateKey } = require('../utils/businessDay');
-const { fileExtension, canonicalMimeType, moveUploadedFile, removeFile, validateStoredFile } = require('../utils/files');
+const { fileExtension, canonicalMimeType, removeFile, validateStoredFile } = require('../utils/files');
 const { serializeUpload } = require('../utils/serializers');
 const { getPublicCenterByCode } = require('../services/centerService');
 const { verifyQrPayload, hashToken } = require('../utils/crypto');
@@ -16,7 +16,7 @@ const { completePrinterJob, cancelPrinterJob } = require('../services/printerSer
 const { emitToCenter } = require('../services/socketService');
 const { emitRefreshEvents } = require('../services/realtimeService');
 const { recordActivity, recordAudit, notifyCenter } = require('../services/auditService');
-const { uploadsRoot } = require('../utils/uploadPaths');
+const { uploadFile, deleteFile, deleteFiles } = require('../services/supabaseStorage');
 const ApiError = require('../utils/apiError');
 const asyncHandler = require('../utils/asyncHandler');
 
@@ -108,15 +108,24 @@ function withHardTimeout(promise, ms, message) {
 async function createOnePublicUpload({ file, key, center, activeQr, settings, tokenNumber, tokenSubIndex }) {
   const existing = await PrintRequest.findOne({ centerId: center._id, idempotencyKey: key });
   if (existing) {
-    await removeFile(file.path);
+    // File was already processed, clean up the temp file
+    if (file.path) await fs.promises.unlink(file.path).catch(() => undefined);
     return { upload: existing, created: false };
   }
 
-  let finalPath = null;
+  let storagePath = null;
   const run = async () => {
     const extension = fileExtension(file.originalname);
     if (!await validateStoredFile(file.path, extension)) throw new ApiError(415, 'The uploaded file content does not match its declared type.');
-    finalPath = await moveUploadedFile(file, path.join(uploadsRoot, center.shopId));
+
+    // Read file buffer and upload to Supabase (or local fallback)
+    const fileBuffer = await fs.promises.readFile(file.path);
+    const { storagePath: sp, localPath, size, isSupabase } = await uploadFile(fileBuffer, center.shopId, file.originalname, canonicalMimeType(extension));
+    storagePath = sp;
+    
+    // Clean up temp file after successful upload
+    await fs.promises.unlink(file.path).catch(() => undefined);
+
     const { sequence, value: requestId } = await nextPublicId('request', 'REQ');
     let upload;
     try {
@@ -132,12 +141,13 @@ async function createOnePublicUpload({ file, key, center, activeQr, settings, to
         customerName: settings.customerName,
         customerMobile: settings.customerMobile,
         originalFileName: file.originalname,
-        storedFileName: path.basename(finalPath),
-        filePath: finalPath,
+        storedFileName: path.basename(file.originalname),
+        filePath: storagePath,
+        storagePath: storagePath,
         fileType: canonicalMimeType(extension),
         mimeType: canonicalMimeType(extension),
         extension,
-        fileSize: file.size,
+        fileSize: size,
         copies: settings.copies,
         colorMode: settings.colorMode,
         paperSize: settings.paperSize,
@@ -152,7 +162,7 @@ async function createOnePublicUpload({ file, key, center, activeQr, settings, to
       if (error?.code !== 11000) throw error;
       const duplicate = await PrintRequest.findOne({ centerId: center._id, idempotencyKey: key });
       if (!duplicate) throw error;
-      await removeFile(finalPath);
+      if (storagePath) await deleteFile(storagePath).catch(() => undefined);
       return { upload: duplicate, created: false };
     }
 
@@ -162,11 +172,6 @@ async function createOnePublicUpload({ file, key, center, activeQr, settings, to
 
   const runPromise = run();
   let timedOut = false;
-  // If the timeout below fires first, `runPromise` may still be mid-flight
-  // (e.g. the database call is stuck) and could resolve or reject moments
-  // later, after we've already responded to the client. Never let that late
-  // settlement crash the process with an unhandled rejection — just log it so
-  // ops can spot a genuinely stuck database connection.
   runPromise.catch((backgroundError) => {
     if (timedOut) console.error('Upload finished processing after the client had already timed out:', backgroundError?.message || backgroundError);
   });
@@ -179,7 +184,8 @@ async function createOnePublicUpload({ file, key, center, activeQr, settings, to
     );
   } catch (error) {
     if (error?.statusCode === 503) timedOut = true;
-    await removeFile(finalPath || file.path).catch(() => undefined);
+    if (storagePath) await deleteFile(storagePath).catch(() => undefined);
+    await fs.promises.unlink(file.path).catch(() => undefined);
     throw error;
   }
 }
@@ -301,19 +307,50 @@ const updatePrintRequestStatus = asyncHandler(async (req, res) => {
 const getPrintRequestDocument = asyncHandler(async (req, res) => {
   const request = await PrintRequest.findOne({ _id: req.params.id, centerId: centerScope(req) });
   if (!request) throw new ApiError(404, 'Print request not found.');
-  const filePath = path.resolve(request.filePath || '');
-  if (!filePath.startsWith(`${uploadsRoot}${path.sep}`) || !fs.existsSync(filePath)) throw new ApiError(404, 'Document file not found.');
-  res.type(canonicalMimeType(request.extension || fileExtension(request.originalFileName)));
-  res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(request.originalFileName)}`);
-  res.sendFile(filePath);
+  
+  // Support both legacy local file paths and new Supabase storage paths
+  let storagePath = request.storagePath;
+  if (!storagePath && request.filePath?.startsWith('supabase://')) {
+    storagePath = request.filePath.replace('supabase://', '');
+  }
+  
+  if (!storagePath) {
+    // Fallback to legacy local file path for backward compatibility
+    const filePath = path.resolve(request.filePath || '');
+    if (!filePath.startsWith(`${uploadsRoot}${path.sep}`) || !fs.existsSync(filePath)) {
+      throw new ApiError(404, 'Document file not found.');
+    }
+    res.type(canonicalMimeType(request.extension || fileExtension(request.originalFileName)));
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(request.originalFileName)}`);
+    return res.sendFile(filePath);
+  }
+  
+  // Generate signed URL for Supabase storage (1 hour expiry)
+  const { getSignedUrl } = require('../services/supabaseStorage');
+  const signedUrl = await getSignedUrl(storagePath, 3600);
+  
+  // Redirect to signed URL for secure download
+  res.redirect(signedUrl);
 });
 
 const deletePrintRequest = asyncHandler(async (req, res) => {
   const request = await PrintRequest.findOne({ _id: req.params.id, centerId: centerScope(req) });
   if (!request) throw new ApiError(404, 'Print request not found.');
   if (request.status === 'printing') throw new ApiError(409, 'A printing request cannot be deleted.');
+  
+  // Delete from Supabase Storage if storagePath exists
+  let storagePath = request.storagePath;
+  if (!storagePath && request.filePath?.startsWith('supabase://')) {
+    storagePath = request.filePath.replace('supabase://', '');
+  }
+  if (storagePath) {
+    await deleteFile(storagePath).catch((error) => console.error('Supabase delete failed:', error.message));
+  }
+  
+  // Also clean up legacy local file if it exists
   const filePath = path.resolve(request.filePath || '');
   if (filePath.startsWith(`${uploadsRoot}${path.sep}`)) await removeFile(filePath);
+  
   await Promise.all([
     PendingQueue.deleteOne({ uploadId: request._id }),
     CompletedQueue.deleteOne({ uploadId: request._id }),
