@@ -391,7 +391,7 @@ export class CustomerUpload implements OnInit, OnDestroy {
         lastError = error;
         if (!this.isRetryable(error) || attempt === maximumAttempts) break;
         this.retryMessage = 'Connection interrupted. Retrying safely…';
-        await this.delay(1_000 * attempt);
+        await this.delay(5_000 * attempt);
       }
     }
     throw lastError;
@@ -416,7 +416,7 @@ export class CustomerUpload implements OnInit, OnDestroy {
     formData.append('instructions', this.instructions.trim());
     formData.append('qrToken', this.qrToken);
 
-    const request = new HttpRequest('POST', apiUrl('print-requests'), formData, {
+    const request = new HttpRequest('POST', this.uploadUrl(), formData, {
       reportProgress: true,
       headers: new HttpHeaders({ 'Idempotency-Key': idempotencyKey }),
     });
@@ -435,6 +435,13 @@ export class CustomerUpload implements OnInit, OnDestroy {
         error: reject,
       });
     });
+  }
+
+  /** Send uploads straight to Render in production, like publicCenterUrl(). */
+  private uploadUrl(): string {
+    return WS_BACKEND_URL === '/api'
+      ? apiUrl('print-requests')
+      : `${WS_BACKEND_URL.replace(/\/$/, '')}/api/print-requests`;
   }
 
   private isRetryable(error: any): boolean {
