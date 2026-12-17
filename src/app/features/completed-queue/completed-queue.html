@@ -21,7 +21,7 @@
     <div class="viewer-modal" (click)="$event.stopPropagation()">
       <div class="viewer-header">
         <div class="viewer-title">
-          <div class="viewer-file-icon">PDF</div>
+          <div class="viewer-file-icon">FILE</div>
           <span class="viewer-filename">{{ viewerFileName }}</span>
         </div>
         <button type="button" class="viewer-close-btn" (click)="closeViewer()" title="Close">✕</button>
@@ -31,7 +31,9 @@
         <p>Loading document...</p>
       </div>
       <div class="viewer-body" *ngIf="!viewerLoading && viewerUrl">
-        <iframe [src]="viewerUrl" class="viewer-iframe" frameborder="0"></iframe>
+        <img class="viewer-image" *ngIf="['.jpg', '.jpeg', '.png'].includes(viewerFileName.slice(viewerFileName.lastIndexOf('.')).toLowerCase())" [src]="viewerBlobUrl" [alt]="viewerFileName"
+          style="display: block; width: 100%; height: 100%; object-fit: contain;">
+        <iframe *ngIf="!['.jpg', '.jpeg', '.png'].includes(viewerFileName.slice(viewerFileName.lastIndexOf('.')).toLowerCase())" [src]="viewerUrl" class="viewer-iframe" frameborder="0"></iframe>
       </div>
     </div>
   </div>

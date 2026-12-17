@@ -55,6 +55,11 @@
     <section class="upload-card success-screen" *ngIf="uploadDone">
       <div class="success-icon">✓</div>
       <h2>Document Sent!</h2>
+      <div *ngIf="tokenNumber !== null" style="margin: 16px 0;">
+        <p style="margin: 0;">Your token number</p>
+        <strong style="display: block; font-size: 56px; color: #166534;">{{ tokenNumber }}</strong>
+        <p style="margin: 0;">Show this number at the print counter.</p>
+      </div>
       <p class="success-sub">{{ successMessage }}</p>
       <p class="success-hint">The print center has received your document and it will appear in their queue immediately.</p>
       <button type="button" class="send-button send-another-btn" (click)="sendAnother()">

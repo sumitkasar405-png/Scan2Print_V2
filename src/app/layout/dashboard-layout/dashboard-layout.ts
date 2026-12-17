@@ -1,4 +1,4 @@
-import {
+import { ChangeDetectionStrategy,
   Component,
   OnDestroy,
   OnInit
@@ -28,6 +28,7 @@ interface HeaderData {
 
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.Eager,
   selector: 'app-dashboard-layout',
 
   standalone: true,

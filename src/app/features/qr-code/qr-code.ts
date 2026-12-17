@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 
-import {
+import { ChangeDetectionStrategy,
   Component,
   OnDestroy,
   OnInit
@@ -30,6 +30,7 @@ import { apiUrl } from '../../core/config/api.config';
 // ==================================================
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.Eager,
   selector: 'app-qr-code',
 
   standalone: true,

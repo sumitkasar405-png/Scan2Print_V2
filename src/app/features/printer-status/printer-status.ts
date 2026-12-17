@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { Subscription } from 'rxjs';
@@ -11,6 +11,7 @@ import { AgentCredentials, PrinterService } from '../../core/services/printer.se
 import { PrintRequestService } from '../../core/services/print-request.service';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.Eager,
   selector: 'app-printer-status', standalone: true,
   imports: [CommonModule, FormsModule],
   templateUrl: './printer-status.html', styleUrl: './printer-status.css',

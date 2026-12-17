@@ -16,7 +16,7 @@ const { heartbeatPrinter, reconcilePrinterJobs } = require('./services/printerSe
 const Printer = require('./models/Printer');
 const sanitizeRequest = require('./middleware/sanitizeMiddleware');
 const { notFound, errorHandler } = require('./middleware/errorMiddleware');
-const { allowedBrowserOrigins } = require('./utils/publicUrl');
+const { allowedBrowserOrigins, isAllowedBrowserOrigin } = require('./utils/publicUrl');
 
 const authRoutes = require('./routes/authRoutes');
 const centerRoutes = require('./routes/centerRoutes');
@@ -49,7 +49,7 @@ const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 const allowedOrigins = allowedBrowserOrigins();
-app.use(cors({ origin(origin, callback) { if (!origin || allowedOrigins.includes(origin)) return callback(null, true); return callback(new Error('CORS origin not allowed')); }, credentials: true }));
+app.use(cors({ origin(origin, callback) { if (isAllowedBrowserOrigin(origin, allowedOrigins)) return callback(null, true); return callback(new Error('CORS origin not allowed')); }, credentials: true }));
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(compression());
 // QR tokens are capability credentials. Never write their query string to

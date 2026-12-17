@@ -2,7 +2,7 @@ import {
   CommonModule
 } from '@angular/common';
 
-import {
+import { ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
   OnDestroy,
@@ -37,6 +37,7 @@ import { RealtimeService } from '../../core/services/realtime.service';
 // ================= COMPONENT =================
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.Eager,
 
   selector:
     'app-upload-requests',
@@ -110,7 +111,7 @@ export class UploadRequests
 
   viewerUrl: SafeResourceUrl | null = null;
 
-  private viewerBlobUrl: string | null = null;
+  viewerBlobUrl: string | null = null;
 
 
   // ================= SUBSCRIPTIONS =================
@@ -291,7 +292,11 @@ export class UploadRequests
       next: (file) => {
 
         // Force PDF MIME type — server may return application/octet-stream
-        const pdfBlob = new Blob([file], { type: 'application/pdf' });
+        const ext = String(this.viewerFileName).split('.').pop()?.toLowerCase() || '';
+        const types: Record<string, string> = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png' };
+        const pdfBlob = types[ext]
+          ? new Blob([file], { type: types[ext] })
+          : new Blob(['Preview is not available for this file type.'], { type: 'text/plain' });
         const blobUrl = URL.createObjectURL(pdfBlob);
         this.viewerBlobUrl = blobUrl;
 

@@ -469,7 +469,7 @@
 
         <div class="viewer-title">
 
-          <div class="viewer-file-icon">PDF</div>
+          <div class="viewer-file-icon">FILE</div>
 
           <span class="viewer-filename">
             {{ viewerFileName }}
@@ -502,7 +502,9 @@
         class="viewer-body"
         *ngIf="!viewerLoading && viewerUrl"
       >
-        <iframe
+        <img class="viewer-image" *ngIf="['.jpg', '.jpeg', '.png'].includes(viewerFileName.slice(viewerFileName.lastIndexOf('.')).toLowerCase())" [src]="viewerBlobUrl" [alt]="viewerFileName"
+          style="display: block; width: 100%; height: 100%; object-fit: contain;">
+        <iframe *ngIf="!['.jpg', '.jpeg', '.png'].includes(viewerFileName.slice(viewerFileName.lastIndexOf('.')).toLowerCase())"
           [src]="viewerUrl"
           class="viewer-iframe"
           frameborder="0"

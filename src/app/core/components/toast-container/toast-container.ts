@@ -1,8 +1,9 @@
 import { AsyncPipe, NgFor, NgClass } from '@angular/common';
-import { Component } from '@angular/core';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { NotificationService } from '../../services/notification.service';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.Eager,
   selector: 'app-toast-container',
   standalone: true,
   imports: [AsyncPipe, NgFor, NgClass],

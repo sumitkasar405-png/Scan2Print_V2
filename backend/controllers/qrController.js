@@ -1,5 +1,5 @@
 const QRCode = require('../models/QRCode');
-const { getOrCreatePermanentQr, createPermanentQr, attachQrToCenter } = require('../services/qrService');
+const { getOrCreatePermanentQr } = require('../services/qrService');
 const { recordAudit } = require('../services/auditService');
 const ApiError = require('../utils/apiError');
 const asyncHandler = require('../utils/asyncHandler');
@@ -13,32 +13,20 @@ const getCurrentQr = asyncHandler(async (req, res) => {
 
 const regenerateQr = asyncHandler(async (req, res) => {
   try {
-    // Actually regenerate the QR code with the current public URL
-    // This ensures QR codes work across different networks (mobile data, different WiFi, etc.)
-    console.log('[QR Regenerate] Starting QR regeneration for center:', req.center._id, req.center.centerCode);
-    
     if (!req.center || !req.center._id) {
       throw new ApiError(400, 'Invalid center data');
     }
     if (!req.center.shopId) {
       throw new ApiError(400, 'Center missing shopId');
     }
-    
-    console.log('[QR Regenerate] Creating new QR for center:', req.center._id);
-    const newQr = await createPermanentQr(req.center);
-    console.log('[QR Regenerate] QR created:', newQr.qrId);
-    
-    console.log('[QR Regenerate] Attaching QR to center:', req.center._id);
-    await attachQrToCenter(req.center, newQr);
-    console.log('[QR Regenerate] QR attached to center');
-    
-    console.log('[QR Regenerate] Recording audit log');
-    await recordAudit(req, { centerId: req.center._id, action: 'qr.regenerated', entityType: 'QRCode', entityId: newQr._id });
-    console.log('[QR Regenerate] Audit recorded');
-    
-    res.json({ success: true, message: 'QR code regenerated with current public URL.', qr: serializeQr(newQr) });
+
+    // The printed QR is permanent. Reuse the existing record so this endpoint
+    // remains safe to call repeatedly and cannot violate the unique primary key.
+    const qr = await getOrCreatePermanentQr(req.center);
+    await recordAudit(req, { centerId: req.center._id, action: 'qr.confirmed', entityType: 'QRCode', entityId: qr._id });
+
+    res.json({ success: true, message: 'Permanent QR code confirmed.', qr: serializeQr(qr) });
   } catch (error) {
-    console.error('[QR Regenerate] Error:', error.message, error.stack);
     throw error;
   }
 });

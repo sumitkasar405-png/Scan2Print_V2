@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { HttpClient } from '@angular/common/http';
@@ -14,6 +14,7 @@ import { RealtimeService } from '../../core/services/realtime.service';
 import { apiUrl } from '../../core/config/api.config';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.Eager,
   selector: 'app-dashboard',
   standalone: true,
   imports: [CommonModule, FormsModule, RouterLink],
@@ -41,7 +42,7 @@ export class Dashboard implements OnInit, OnDestroy {
   viewerLoading = false;
   viewerFileName = '';
   viewerUrl: SafeResourceUrl | null = null;
-  private viewerBlobUrl: string | null = null;
+  viewerBlobUrl: string | null = null;
 
   constructor(
     private readonly router: Router,
@@ -121,7 +122,11 @@ export class Dashboard implements OnInit, OnDestroy {
 
     this.requests.getDocument(request.id).subscribe({
       next: (file) => {
-        const pdfBlob = new Blob([file], { type: 'application/pdf' });
+        const ext = String(this.viewerFileName).split('.').pop()?.toLowerCase() || '';
+        const types: Record<string, string> = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png' };
+        const pdfBlob = types[ext]
+          ? new Blob([file], { type: types[ext] })
+          : new Blob(['Preview is not available for this file type.'], { type: 'text/plain' });
         const blobUrl = URL.createObjectURL(pdfBlob);
         this.viewerBlobUrl = blobUrl;
 

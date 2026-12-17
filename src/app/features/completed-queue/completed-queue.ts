@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
@@ -11,6 +11,7 @@ import { PrintRequestService } from '../../core/services/print-request.service';
 import { SettingsService } from '../../core/services/settings.service';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.Eager,
   selector: 'app-completed-queue',
   standalone: true,
   imports: [CommonModule, FormsModule],
@@ -46,7 +47,7 @@ export class CompletedQueue implements OnInit, OnDestroy {
   viewerLoading = false;
   viewerFileName = '';
   viewerUrl: SafeResourceUrl | null = null;
-  private viewerBlobUrl: string | null = null;
+  viewerBlobUrl: string | null = null;
 
   constructor(
     private readonly router: Router,
@@ -138,7 +139,11 @@ export class CompletedQueue implements OnInit, OnDestroy {
 
     this.requests.getDocument(request.id).subscribe({
       next: (fileBlob) => {
-        const pdfBlob = new Blob([fileBlob], { type: 'application/pdf' });
+        const ext = String(this.viewerFileName).split('.').pop()?.toLowerCase() || '';
+        const types: Record<string, string> = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png' };
+        const pdfBlob = types[ext]
+          ? new Blob([fileBlob], { type: types[ext] })
+          : new Blob(['Preview is not available for this file type.'], { type: 'text/plain' });
         const blobUrl = URL.createObjectURL(pdfBlob);
         this.viewerBlobUrl = blobUrl;
 

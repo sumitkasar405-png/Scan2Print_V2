@@ -1,10 +1,10 @@
 import { CommonModule } from '@angular/common';
 import { HttpClient, HttpEvent, HttpEventType, HttpHeaders, HttpRequest, HttpResponse } from '@angular/common/http';
-import { Component, ElementRef, HostListener, NgZone, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, HostListener, NgZone, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { Subject, takeUntil, timeout, catchError, of, delay, switchMap, Observable, combineLatest, finalize, race, timer, throwError } from 'rxjs';
-import { apiUrl } from '../../core/config/api.config';
+import { apiUrl, WS_BACKEND_URL } from '../../core/config/api.config';
 
 interface PublicPrintCenter {
   printCenterName: string;
@@ -22,11 +22,12 @@ interface PublicCenterResponse {
 interface UploadResponse {
   success: boolean;
   message: string;
-  printRequests?: Array<{ requestId: string }>;
+  printRequests?: Array<{ requestId: string; tokenNumber?: number }>;
 }
 
 @Component({
   selector: 'app-customer-upload',
+  changeDetection: ChangeDetectionStrategy.Eager,
   standalone: true,
   imports: [CommonModule, FormsModule],
   templateUrl: './customer-upload.html',
@@ -80,6 +81,7 @@ export class CustomerUpload implements OnInit, OnDestroy {
   successMessage = '';
   errorMessage = '';
   uploadDone = false;
+  tokenNumber: number | null = null;
 
   private readonly route = inject(ActivatedRoute);
   private readonly http = inject(HttpClient);
@@ -252,20 +254,16 @@ export class CustomerUpload implements OnInit, OnDestroy {
   }
 
   /**
-   * Vercel's same-origin rewrite can leave a request pending when the Render
-   * service is waking up. The public endpoint already supports CORS, so use
-   * the backend directly in production. Keep the relative URL locally so the
-   * Angular dev proxy remains useful.
+   * Use the dev proxy locally, but bypass the Vercel -> Render rewrite in
+   * production. A sleeping Render service can leave a Vercel rewrite pending
+   * indefinitely, which keeps the page on the loading state. The backend
+   * already allows the deployed frontend origin via CORS.
    */
   private publicCenterUrl(): string {
     const path = `public/centers/${encodeURIComponent(this.centerCode)}?qr=${encodeURIComponent(this.qrToken)}&_=${Date.now()}`;
-    if (typeof window !== 'undefined') {
-      const hostname = window.location.hostname;
-      if (hostname !== 'localhost' && hostname !== '127.0.0.1') {
-        return `https://scan2print-backend-g1ni.onrender.com/api/${path}`;
-      }
-    }
-    return apiUrl(path);
+    return WS_BACKEND_URL === '/api'
+      ? apiUrl(path)
+      : `${WS_BACKEND_URL.replace(/\/$/, '')}/api/${path}`;
   }
 
   onFileSelected(event: Event): void {
@@ -357,7 +355,8 @@ export class CustomerUpload implements OnInit, OnDestroy {
 
     try {
       // Send ALL files together in one request → one shared token number
-      await this.sendBatchWithRetry(files, center, this.createIdempotencyKey());
+      const response = await this.sendBatchWithRetry(files, center, this.createIdempotencyKey());
+      this.tokenNumber = response.printRequests?.[0]?.tokenNumber ?? null;
 
       // Brief moment to let displayProgress reach 100
       this.targetProgress = 100;

@@ -8,6 +8,7 @@ const QRCode = require('../models/QRCode');
 const { nextPublicId, nextTokenNumber } = require('../utils/ids');
 const { getBusinessDateKey } = require('../utils/businessDay');
 const { fileExtension, canonicalMimeType, removeFile, validateStoredFile } = require('../utils/files');
+const { uploadsRoot } = require('../utils/uploadPaths');
 const { serializeUpload } = require('../utils/serializers');
 const { getPublicCenterByCode } = require('../services/centerService');
 const { verifyQrPayload, hashToken } = require('../utils/crypto');
@@ -372,26 +373,42 @@ const getPrintRequestDocument = asyncHandler(async (req, res) => {
   
   const file = files[fileIndex];
   
-  // Support both legacy local file paths and new Supabase storage paths
+  // Support both legacy local file paths and new Supabase storage paths.
+  // Older local uploads may contain an absolute path, while newer local
+  // records can use the explicit local:// prefix. Check local storage first
+  // so an enabled Supabase client never misinterprets a filesystem path.
   let storagePath = file.storagePath;
   if (!storagePath && file.filePath?.startsWith('supabase://')) {
     storagePath = file.filePath.replace('supabase://', '');
   }
-  
-  if (!storagePath) {
-    // Fallback to legacy local file path for backward compatibility
-    const filePath = path.resolve(file.filePath || '');
-    if (!filePath.startsWith(`${uploadsRoot}${path.sep}`) || !fs.existsSync(filePath)) {
-      throw new ApiError(404, 'Document file not found.');
-    }
+
+  const storedLocalPath = String(file.filePath || file.storagePath || '');
+  const localCandidate = storedLocalPath.startsWith('local://')
+    ? storedLocalPath.slice('local://'.length)
+    : storedLocalPath;
+  const filePath = path.resolve(localCandidate || '');
+  const isLocalPath = filePath.startsWith(`${uploadsRoot}${path.sep}`);
+
+  if (isLocalPath) {
+    if (!fs.existsSync(filePath)) throw new ApiError(404, 'Document file not found on this print server.');
     res.type(canonicalMimeType(file.extension || fileExtension(file.originalFileName)));
     res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(file.originalFileName)}`);
     return res.sendFile(filePath);
   }
+
+  if (!storagePath) {
+    throw new ApiError(404, 'Document file not found.');
+  }
   
   // Generate signed URL for Supabase storage (1 hour expiry)
   const { getSignedUrl } = require('../services/supabaseStorage');
-  const signedUrl = await getSignedUrl(storagePath, 3600);
+  let signedUrl;
+  try {
+    signedUrl = await getSignedUrl(storagePath, 3600);
+  } catch (error) {
+    console.error(`Unable to create document URL for ${request.requestId}:`, error.message);
+    throw new ApiError(404, 'The document is no longer available.');
+  }
   
   // Redirect to signed URL for secure download
   res.redirect(signedUrl);

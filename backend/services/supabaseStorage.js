@@ -63,7 +63,7 @@ async function uploadFile(fileBuffer, shopId, originalName, mimeType) {
   await fs.writeFile(localFilePath, fileBuffer);
   
   // Return local path for database storage, and internal tracking path
-  return { storagePath: localFilePath, localPath: localFilePath, size: fileBuffer.length, isSupabase: false };
+  return { storagePath: `local://${localFilePath}`, localPath: localFilePath, size: fileBuffer.length, isSupabase: false };
 }
 
 /**

@@ -99,4 +99,6 @@ async function generateQRCode(userId, centerCode) {
   };
 }
 
-module.exports = { generateQrForCenter, getOrCreatePermanentQr, generateQRCode };
+// Export the low-level creator for the explicit regenerate endpoint.  Keep
+// the idempotent entry point above for registration/migration callers.
+module.exports = { createPermanentQr, generateQrForCenter, getOrCreatePermanentQr, generateQRCode };

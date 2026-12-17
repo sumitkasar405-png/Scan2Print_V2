@@ -426,3 +426,49 @@
   }
 
 }
+/* ===== Fixed-size request cards ===== */
+.request-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 360px));
+  align-items: start;
+}
+
+.batch-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #edf1f6;
+}
+
+.batch-icon {
+  width: 40px;
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.batch-heading { flex: 1; min-width: 0; }
+
+.batch-heading h3, .batch-heading p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-heading h3 { font-size: 14px; }
+.batch-heading p { font-size: 11px; color: #8793a5; }
+.customer-information { margin-top: 10px; font-size: 13px; }
+.batch-files { max-height: 180px; overflow-y: auto; }
+
+.search-input {
+  width: 100%;
+  max-width: 360px;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border: 1px solid #d8e0ec;
+  border-radius: 10px;
+}
+
+/* Customer name is already shown above */
+.single-file-details .customer-information { display: none; }

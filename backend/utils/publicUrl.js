@@ -24,11 +24,15 @@ function isPrivateIpv4(address) {
 }
 
 function localNetworkAddress() {
+  return localNetworkAddresses()[0] || '';
+}
+
+function localNetworkAddresses() {
   const addresses = Object.values(os.networkInterfaces())
     .flat()
     .filter((network) => network && network.family === 'IPv4' && !network.internal)
     .map((network) => network.address);
-  return addresses.find(isPrivateIpv4) || addresses[0] || '';
+  return [...new Set(addresses.filter(isPrivateIpv4))];
 }
 
 /**
@@ -52,7 +56,25 @@ function publicUploadUrl(centerCode) {
 
 function allowedBrowserOrigins() {
   const configured = String(process.env.CORS_ORIGIN || process.env.FRONTEND_URL || '').split(',').map(trimTrailingSlash).filter(Boolean);
-  return [...new Set([...configured, publicFrontendUrl(), 'http://localhost:4200'])];
+  const frontendPort = Number(process.env.PUBLIC_FRONTEND_PORT || 4200);
+  const localLanOrigins = localNetworkAddresses().map((host) => `http://${host}:${frontendPort}`);
+  return [...new Set([...configured, ...localLanOrigins, publicFrontendUrl(), 'http://localhost:4200'])];
 }
 
-module.exports = { publicFrontendUrl, publicUploadUrl, allowedBrowserOrigins, isLoopbackUrl };
+function isAllowedBrowserOrigin(origin, allowedOrigins = allowedBrowserOrigins()) {
+  if (!origin) return true;
+  if (allowedOrigins.includes(trimTrailingSlash(origin))) return true;
+
+  // A print center may be opened from any private LAN address. The backend
+  // cannot discover the customer's browser IP (especially when hosted on
+  // Render), so allow only private IPv4 HTTP origins, never public origins.
+  try {
+    const url = new URL(origin);
+    if (url.protocol !== 'http:') return false;
+    return isPrivateIpv4(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+module.exports = { publicFrontendUrl, publicUploadUrl, allowedBrowserOrigins, isAllowedBrowserOrigin, isLoopbackUrl };

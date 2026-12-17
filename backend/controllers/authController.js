@@ -42,7 +42,7 @@ const registerUser = asyncHandler(async (req, res) => {
 
   const normalized = {
     email:    String(email).trim().toLowerCase(),
-    username: String(username).trim(),
+    username: String(username).trim().toLowerCase(),
     mobile:   String(mobile).trim()
   };
 
@@ -65,25 +65,37 @@ const registerUser = asyncHandler(async (req, res) => {
   const { publicUploadUrl }    = require('../utils/publicUrl');
   const { generateQRCode }     = require('../services/qrService');
 
-  const centerCode = await generateCenterCode();
-
   let user;
-  try {
-    user = await User.create({
-      fullName:        String(fullName).trim(),
-      username:        normalized.username,
-      mobile:          normalized.mobile,
-      email:           normalized.email,
-      printCenterName: String(printCenterName).trim(),
-      address:         String(address).trim(),
-      password:        passwordHash,
-      centerCode,
-      uploadUrl: publicUploadUrl(centerCode),
-      role: 'owner'
-    });
-  } catch (err) {
-    if (err.code === 11000) throw new ApiError(409, 'Email, username or mobile already in use.');
-    throw err;
+  // Center codes are generated from a counter, but retry defensively if an
+  // old database or concurrent deployment produces a rare unique-key race.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const centerCode = await generateCenterCode();
+    try {
+      user = await User.create({
+        fullName:        String(fullName).trim(),
+        username:        normalized.username,
+        mobile:          normalized.mobile,
+        email:           normalized.email,
+        printCenterName: String(printCenterName).trim(),
+        address:         String(address).trim(),
+        password:        passwordHash,
+        centerCode,
+        uploadUrl: publicUploadUrl(centerCode),
+        role: 'owner'
+      });
+      break;
+    } catch (err) {
+      if (err.code !== 11000) throw err;
+      const duplicateFields = Object.keys(err.keyPattern || err.keyValue || {});
+      if (duplicateFields.length === 1 && duplicateFields[0] === 'centerCode' && attempt < 2) continue;
+      const duplicateField = duplicateFields[0];
+      const duplicateMessages = {
+        email: 'Email is already registered.',
+        username: 'Username is already taken.',
+        mobile: 'Mobile number is already registered.'
+      };
+      throw new ApiError(409, duplicateMessages[duplicateField] || 'Those registration details are already in use.');
+    }
   }
 
   // Create or get the PrintCenter first so the QR code is associated with the correct centerId
@@ -121,13 +133,16 @@ const loginUser = asyncHandler(async (req, res) => {
   );
 
   const refreshToken = randomToken(40);
-  await Session.create({
-    userId:    user._id,
-    tokenHash: refreshToken,
-    expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
-  });
-
-  const center = await getCenterForUser(user);
+  // These operations do not depend on each other. Running them together
+  // removes one full database round-trip from every normal login.
+  const [, center] = await Promise.all([
+    Session.create({
+      userId:    user._id,
+      tokenHash: refreshToken,
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+    }),
+    getCenterForUser(user)
+  ]);
 
   res.json({
     success: true,

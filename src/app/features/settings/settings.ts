@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { Router } from '@angular/router';
@@ -12,6 +12,7 @@ import { SettingsService } from '../../core/services/settings.service';
 import { apiUrl } from '../../core/config/api.config';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.Eager,
   selector: 'app-settings', standalone: true,
   imports: [CommonModule, FormsModule],
   templateUrl: './settings.html', styleUrl: './settings.css',

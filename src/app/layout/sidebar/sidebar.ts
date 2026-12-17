@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 
-import {
+import { ChangeDetectionStrategy,
   Component,
   EventEmitter,
   Input,
@@ -31,6 +31,7 @@ import {
 
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.Eager,
   selector: 'app-sidebar',
 
   standalone: true,

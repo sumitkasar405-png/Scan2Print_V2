@@ -66,7 +66,7 @@ export class RealtimeService {
       // Load Socket.IO client from the WebSocket backend URL
       const wsUrl = WS_BACKEND_URL.startsWith('http') 
         ? WS_BACKEND_URL 
-        : `${window.location.origin}${WS_BACKEND_URL}`;
+        : window.location.origin;
       const script = document.createElement('script');
       script.src = `${wsUrl.replace(/\/$/, '')}/socket.io/socket.io.js`;
       script.async = true;
@@ -97,7 +97,7 @@ export class RealtimeService {
     // Vercel rewrites don't reliably proxy WebSocket connections
     const wsUrl = WS_BACKEND_URL.startsWith('http') 
       ? WS_BACKEND_URL 
-      : `${window.location.origin}${WS_BACKEND_URL}`;
+      : window.location.origin;
     
     this.socket = window.io(wsUrl, {
       path: '/socket.io', auth: { token }, transports: ['websocket', 'polling'],
