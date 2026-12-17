@@ -455,7 +455,7 @@ export class CustomerUpload implements OnInit, OnDestroy {
     if (error?.status === 413) return 'File too large. Each file must be 25 MB or less.';
     if (error?.status === 415) return 'Unsupported file type.';
     if (error?.status === 404) return 'Print Center Not Found.';
-    if (error?.status >= 500) return 'Server temporarily unavailable. Please try again shortly.';
+    if (error?.status >= 500) return `Server error ${error.status}: ${error.error?.message || 'no details from server'}`;
     return error?.error?.message || 'Upload failed. Please try again.';
   }
 
