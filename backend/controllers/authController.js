@@ -25,6 +25,33 @@ function randomToken(bytes = 32) {
   return crypto.randomBytes(bytes).toString('hex');
 }
 
+// Shared by password and social login flows. Social OAuth must create the
+// same refresh session and access token as the normal login endpoint.
+async function createSession(req, user, rememberMe = true) {
+  const refreshToken = randomToken(40);
+  const expiresAt = new Date(Date.now() + (rememberMe ? 30 : 1) * 24 * 60 * 60 * 1000);
+  await Session.create({ userId: user._id, tokenHash: refreshToken, expiresAt });
+  return { refreshToken, expiresAt };
+}
+
+function accessToken(user) {
+  return jwt.sign(
+    { userId: user._id, role: user.role, type: 'access' },
+    process.env.JWT_SECRET,
+    { expiresIn: process.env.JWT_EXPIRES_IN || '24h' }
+  );
+}
+
+function setRefreshCookie(res, token, expiresAt) {
+  res.cookie('scan2print_refresh', token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    expires: expiresAt,
+    path: '/api/auth'
+  });
+}
+
 // ===== In-memory map: mobile → { userId, verified } =====
 // After OTP is verified we store the userId here so resetPasswordWithOtp
 // can change the password without sending the userId in plaintext.
@@ -66,10 +93,11 @@ const registerUser = asyncHandler(async (req, res) => {
   const { generateQRCode }     = require('../services/qrService');
 
   let user;
+  let centerCode;
   // Center codes are generated from a counter, but retry defensively if an
   // old database or concurrent deployment produces a rare unique-key race.
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const centerCode = await generateCenterCode();
+    centerCode = await generateCenterCode();
     try {
       user = await User.create({
         fullName:        String(fullName).trim(),
@@ -223,11 +251,19 @@ const forgotPassword = asyncHandler(async (req, res) => {
       process.env.PASSWORD_RESET_URL || `${publicFrontendUrl()}/reset-password`
     ).replace(/\/$/, '');
 
-    await sendPasswordReset({
-      to:       user.email,
-      name:     user.fullName,
-      resetUrl: `${resetBase}?token=${encodeURIComponent(token)}`
-    });
+    try {
+      await sendPasswordReset({
+        to:       user.email,
+        name:     user.fullName,
+        resetUrl: `${resetBase}?token=${encodeURIComponent(token)}`
+      });
+    } catch (error) {
+      // Do not expose provider responses (which may contain internal details)
+      // to the browser. Gmail 535 errors are configuration failures, not a
+      // problem with the user's Scan2Print password.
+      console.error('[AUTH] Password reset email failed:', error.message);
+      throw new ApiError(503, 'Password recovery email is temporarily unavailable. Please contact the administrator.');
+    }
 
     console.log(`Password reset email sent to ${user.email}`);
   }
@@ -406,6 +442,9 @@ const getSessions = asyncHandler(async (req, res) => {
 // ================= EXPORTS =================
 
 module.exports = {
+  createSession,
+  accessToken,
+  setRefreshCookie,
   registerUser,
   loginUser,
   refreshAccessToken,

@@ -22,36 +22,25 @@ function safeUploadPath(filePath) {
 
 function relatedUploadArtifacts(upload) {
   const artifacts = [];
-  
-  // Handle Supabase storage paths
-  let storagePath = upload.storagePath;
-  if (!storagePath && upload.filePath?.startsWith('supabase://')) {
-    storagePath = upload.filePath.replace('supabase://', '');
-  }
-  
-  // Supabase doesn't create artifact files like thumbnails locally
-  // so we only track the main file
-  if (storagePath && !storagePath.startsWith('local://')) {
-    artifacts.push(storagePath);
-  }
-  
-  // Local file artifacts (both new format and legacy)
-  let localPath = null;
-  if (storagePath && storagePath.startsWith('local://')) {
-    localPath = storagePath.replace('local://', '');
-  } else if (upload.filePath && !upload.filePath.startsWith('supabase://')) {
-    localPath = upload.filePath;
-  }
-  
-  if (localPath) {
-    const directory = path.dirname(localPath);
-    const stem = path.basename(localPath, path.extname(localPath));
-    artifacts.push(
-      localPath,
-      path.join(directory, `${stem}.thumb.png`),
-      path.join(directory, '_thumbnails', `${stem}.png`),
-      path.join(directory, '_tmp', `${stem}.tmp`)
-    );
+  // A batch stores its real artifacts in files[]. The legacy fields are kept
+  // as a fallback for older records, but must never be the only source.
+  const storedFiles = upload.files?.length ? upload.files : [upload];
+  for (const file of storedFiles) {
+    let storagePath = file.storagePath;
+    if (!storagePath && file.filePath?.startsWith('supabase://')) {
+      storagePath = file.filePath.replace('supabase://', '');
+    }
+    if (storagePath && !storagePath.startsWith('local://')) artifacts.push(storagePath);
+
+    const localPath = storagePath?.startsWith('local://')
+      ? storagePath.replace('local://', '')
+      : (file.filePath && !file.filePath.startsWith('supabase://') ? file.filePath : null);
+    if (localPath) {
+      const directory = path.dirname(localPath);
+      const stem = path.basename(localPath, path.extname(localPath));
+      artifacts.push(localPath, path.join(directory, `${stem}.thumb.png`),
+        path.join(directory, '_thumbnails', `${stem}.png`), path.join(directory, '_tmp', `${stem}.tmp`));
+    }
   }
   
   // Legacy local file artifacts (for backward compatibility)
@@ -67,7 +56,14 @@ function relatedUploadArtifacts(upload) {
     );
   }
   
-  return artifacts.map(safeUploadPath).filter(Boolean);
+  // Remote object keys are not filesystem paths and must be preserved. Only
+  // local paths are accepted through the uploads-root boundary check.
+  return [...new Set(artifacts.map((artifact) => {
+    if (artifact && !path.isAbsolute(artifact) && !artifact.startsWith(`${uploadsRoot}${path.sep}`)) {
+      return artifact;
+    }
+    return safeUploadPath(artifact);
+  }).filter(Boolean))];
 }
 
 function scheduleDeleteJob(deleteJob) {
@@ -114,20 +110,17 @@ async function deleteUploadArtifact(deleteJob) {
   try {
     const upload = await PrintRequest.findById(claimed.uploadId);
     if (upload) {
-      // Delete from Supabase Storage if storagePath exists
-      let storagePath = upload.storagePath;
-      if (!storagePath && upload.filePath?.startsWith('supabase://')) {
-        storagePath = upload.filePath.replace('supabase://', '');
-      }
-      
-      if (storagePath) {
-        await deleteFile(storagePath).catch((error) => console.error('Supabase delete failed:', error.message));
-      }
-      
-      // Also clean up legacy local files with Windows retry logic
+      // Do not remove the database record until every primary artifact has
+      // been removed. A failed storage call must remain retryable.
       const artifacts = relatedUploadArtifacts(upload);
       for (const filePath of artifacts) {
-        await deleteFileWithRetry(filePath);
+        if (filePath.startsWith(`${uploadsRoot}${path.sep}`)) {
+          const deleted = await deleteFileWithRetry(filePath);
+          if (!deleted) throw new Error(`Unable to delete local upload artifact: ${filePath}`);
+        } else {
+          const deleted = await deleteFile(filePath);
+          if (!deleted) throw new Error(`Unable to delete remote upload artifact: ${filePath}`);
+        }
       }
       
       await Promise.all([

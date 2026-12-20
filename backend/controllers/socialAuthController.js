@@ -7,7 +7,7 @@ const { createSession, accessToken, setRefreshCookie } = require('./authControll
 const supportedProviders = new Set(['google', 'microsoft', 'apple']);
 
 function frontendOrigin() {
-  try { return new URL(process.env.FRONTEND_URL || 'http://localhost:4200').origin; }
+  try { return new URL(process.env.PUBLIC_APP_URL || process.env.FRONTEND_URL || 'http://localhost:4200').origin; }
   catch { return 'http://localhost:4200'; }
 }
 

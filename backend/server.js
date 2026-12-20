@@ -1,4 +1,7 @@
-require('dotenv').config({ quiet: true });
+const path = require('path');
+// Always load the backend's own environment file, even when the server is
+// started from the repository root or by a process manager.
+require('dotenv').config({ path: path.join(__dirname, '.env'), quiet: true });
 const http = require('http');
 const express = require('express');
 const cors = require('cors');
@@ -50,7 +53,15 @@ app.set('trust proxy', 1);
 app.disable('x-powered-by');
 const allowedOrigins = allowedBrowserOrigins();
 app.use(cors({ origin(origin, callback) { if (isAllowedBrowserOrigin(origin, allowedOrigins)) return callback(null, true); return callback(new Error('CORS origin not allowed')); }, credentials: true }));
-app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+  // Chrome ignores COOP on plain HTTP origins (including localhost), which
+  // makes Google OAuth show a misleading console error during development.
+  // Keep the protection enabled in production, where HTTPS is required.
+  crossOriginOpenerPolicy: process.env.NODE_ENV === 'production'
+    ? { policy: 'same-origin' }
+    : false,
+}));
 app.use(compression());
 // QR tokens are capability credentials. Never write their query string to
 // access logs, even in development, where morgan's default :url token would
